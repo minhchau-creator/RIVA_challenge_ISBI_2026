@@ -17,12 +17,13 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent                   # src/stage1
 RTD = HERE / "rt-detr"                                   # code chạy RT-DETR (1A)
+CTD = HERE / "co-detr"                                   # code chạy Center-DETR / Co-DETR (1B)
 sys.path.insert(0, str(HERE.parent))                     # src (config.py)
 from config import WORK, images_of, image_path   # noqa: E402
 
 PY = sys.executable
 _src = HERE.parent                                        # script con import được config (src) và module stage khác
-os.environ["PYTHONPATH"] = os.pathsep.join([str(_src)] + [str(_src / f"stage{i}") for i in range(4)] + [str(RTD)] + ([os.environ["PYTHONPATH"]] if os.environ.get("PYTHONPATH") else []))
+os.environ["PYTHONPATH"] = os.pathsep.join([str(_src)] + [str(_src / f"stage{i}") for i in range(4)] + [str(RTD), str(CTD)] + ([os.environ["PYTHONPATH"]] if os.environ.get("PYTHONPATH") else []))
 
 
 def run(*cmd, cwd=None):
@@ -71,12 +72,12 @@ def stage_1b(a):
     lst.write_text("".join(f"{s}\t{n}\t{image_path(n)}\n" for s, n in items))
     home = Path(os.environ["CODETR_HOME"]); env = os.environ.get("CODETR_CONDA_ENV", "codetr")
     if step(f"1B.1 Center-DETR suy luận {len(items)} ảnh (env {env}, thiết bị {a.codetr_device})", "codetr_raw.csv"):
-        run("conda", "run", "--no-capture-output", "-n", env, "python", "-u", HERE / "infer_codetr.py",
+        run("conda", "run", "--no-capture-output", "-n", env, "python", "-u", CTD / "infer_codetr.py",
             "--list", lst, "--out", WORK / "codetr_raw.csv", "--splits", "val", "test", "final", "--device", a.codetr_device,
             "--config", home / "Center-DETR" / "co_dino_5scale_swin_large_16e_o365tococo_yankong_a.py",
             "--ckpt", home / "Center-DETR" / "weights" / "epoch_22.pth", cwd=home / "Co-DETR")
     if step("1B.2 box theo lớp -> điểm tế bào (gộp <= 8 px, det = conf lớn nhất)", "cells_codetr.csv"):
-        run(PY, HERE / "codetr_points.py", "--inp", WORK / "codetr_raw.csv", "--name", "codetr")
+        run(PY, CTD / "codetr_points.py", "--inp", WORK / "codetr_raw.csv", "--name", "codetr")
     if step("1B.3 nút -> nodes_codetr.csv", "nodes_codetr.csv"):
         run(PY, HERE / "t18_match_nodes.py", "--cells", "cells_codetr.csv", "--out", "nodes_codetr.csv")
 

@@ -89,7 +89,7 @@ Co-DETR không được chạy trên ảnh train vì nó đã được đội Ko
 2. **UNI2-h:** xin quyền truy cập tại [MahmoodLab/UNI2-h](https://huggingface.co/MahmoodLab/UNI2-h), tải `pytorch_model.bin` vào thư mục `RIVA_UNI2_DIR`.
 3. **Env Co-DETR** (chỉ cần cho bản tốt nhất):
    ```bash
-   bash src/stage1/setup_codetr_env.sh
+   bash src/stage1/co-detr/setup_codetr_env.sh
    ```
    Env này dùng torch 1.11 và mmcv-full 1.6.1, **không chạy được trên GPU RTX 50xx**. Khi đó đặt `CODETR_DEVICE=cpu` (khoảng 55 giây/ảnh).
 4. **Đường dẫn:**

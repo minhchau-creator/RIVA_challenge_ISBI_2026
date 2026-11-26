@@ -1,7 +1,7 @@
 """Chuyển box theo lớp của Center-DETR -> ĐIỂM TẾ BÀO không phân lớp (thay RT-DETR, KHÔNG trộn xác suất lớp của họ vào phân loại):
 gộp các box (mọi lớp < --ncls) có tâm cách nhau <= --r px (duyệt theo conf giảm dần), tâm = TB có trọng số conf, det = conf LỚN NHẤT trong cụm
 ('đây là một tế bào được gán nhãn'). Đổi toạ độ nhãn -> hình học. Ghi <WORK>/raw_<name>.csv (cho t113) và <WORK>/cells_<name>.csv (cho t18).
-Chạy (env ai4cytology):  python -u src/stage1/codetr_points.py --inp logs/codetr_raw_val.csv --name codetr_val
+Chạy (env ai4cytology):  python -u src/stage1/co-detr/codetr_points.py --inp logs/codetr_raw_val.csv --name codetr_val
 """
 import argparse
 import sys
@@ -11,7 +11,7 @@ import numpy as np
 import pandas as pd
 from scipy.spatial import cKDTree
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))   # src (config.py)
 from config import WORK, to_geom   # noqa: E402
 
 

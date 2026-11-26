@@ -1,6 +1,6 @@
 """Chạy Center-DETR (Co-DINO Swin-L, Track A, đội Kong) trên danh sách ảnh -> CSV box THEO LỚP (toạ độ NHÃN, tâm box) để chuyển thành điểm tế bào.
 Chạy trong env codetr, TỪ thư mục ~/ai4cytology/Co-DETR (để import được projects.*):
-  python -u ../riva_challenge/src/stage1/infer_codetr.py --list ../riva_challenge/logs/codetr_imgs.txt --out ../riva_challenge/logs/codetr_raw_val.csv --splits val
+  python -u ../riva_challenge/src/stage1/co-detr/infer_codetr.py --list ../riva_challenge/logs/codetr_imgs.txt --out ../riva_challenge/logs/codetr_raw_val.csv --splits val
 """
 import argparse
 import sys

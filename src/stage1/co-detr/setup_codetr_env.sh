@@ -1,8 +1,8 @@
 #!/bin/bash
 # Env RIÊNG cho Center-DETR / Co-DETR (mmcv-full 1.6.1 + torch 1.11 cu113 như Center-DETR) + tải trọng số Track A của đội Yan Kong (2.83 GB, HF yankon0408/ISBI-2026-RIVA-track-A).
 # LƯU Ý: torch 1.11 KHÔNG chạy GPU dòng RTX 50xx (sm_120) -> đặt CODETR_DEVICE=cpu khi chạy stage 1B (~55 s / ảnh) hoặc dùng GPU đời cũ hơn.
-# Chạy từ gốc repo:  bash src/stage1/setup_codetr_env.sh
-SRC="$(cd "$(dirname "$0")/.." && pwd)"; source "$SRC/riva_env.sh"; set -e
+# Chạy từ gốc repo:  bash src/stage1/co-detr/setup_codetr_env.sh
+SRC="$(cd "$(dirname "$0")/../.." && pwd)"; source "$SRC/riva_env.sh"; set -e
 source "$(conda info --base)/etc/profile.d/conda.sh"; mkdir -p "$CODETR_HOME"; cd "$CODETR_HOME"
 conda env list | grep -q "^${CODETR_CONDA_ENV:-codetr} " || conda create -y -n "${CODETR_CONDA_ENV:-codetr}" python=3.9
 conda activate "${CODETR_CONDA_ENV:-codetr}"
