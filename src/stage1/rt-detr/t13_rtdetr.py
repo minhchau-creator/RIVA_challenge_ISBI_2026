@@ -7,9 +7,9 @@
   predict  conf rất thấp, giữ mọi query; RT-DETR không dùng NMS (đầu ra 1-1 theo query) nên các tế bào sát nhau không bị xoá.
            Chỉ giữ tâm box -> <RIVA3_WORK>/raw_<name>.csv (image_filename, x, y, score) ở toạ độ HÌNH HỌC.
 
-Chạy:  python src/stage1/t13_rtdetr.py init
-       python -u src/stage1/t13_rtdetr.py train --epochs 150 --batch 8 --patience 40 --name rtdetr_x_p2
-       python src/stage1/t13_rtdetr.py predict --name rtdetr_x_p2 --splits train val test final
+Chạy:  python src/stage1/rt-detr/t13_rtdetr.py init
+       python -u src/stage1/rt-detr/t13_rtdetr.py train --epochs 150 --batch 8 --patience 40 --name rtdetr_x_p2
+       python src/stage1/rt-detr/t13_rtdetr.py predict --name rtdetr_x_p2 --splits train val test final
 """
 import argparse
 from pathlib import Path

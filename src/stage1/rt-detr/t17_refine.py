@@ -5,7 +5,7 @@
 3. An toàn: tổng độ dịch so với điểm xuất phát > 20 px, hoặc đỉnh heatmap không rõ (khối xác suất quanh đỉnh < --min_peak) -> giữ điểm xuất phát.
 Giữ mọi điểm, kể cả điểm có độ tin cậy thấp. --no_model: chỉ áp dụng bước 1 (để làm ablation).
 
-Chạy:  python src/stage1/t17_refine.py --cells fused.csv --out cells.csv
+Chạy:  python src/stage1/rt-detr/t17_refine.py --cells fused.csv --out cells.csv
 Kết quả: <RIVA3_WORK>/cells.csv : image_filename, x, y, det_score, x_det, y_det, start ('det' | 'nuc'), shift, peak, refined
 """
 import argparse

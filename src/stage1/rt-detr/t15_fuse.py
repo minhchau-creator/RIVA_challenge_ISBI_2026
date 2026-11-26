@@ -4,7 +4,7 @@
 - Không dùng mask nhân để gộp (CellposeSAM đôi khi gộp 2 nhân thật thành 1 mask).
 - Chạy được với 1 detector (khi đó chỉ lọc theo --min_score).
 
-Chạy:  python src/stage1/t15_fuse.py --raw rtdetr_x_p2 codino
+Chạy:  python src/stage1/rt-detr/t15_fuse.py --raw rtdetr_x_p2 codino
 Kết quả: <RIVA3_WORK>/fused.csv : image_filename, x, y, det_score, n_models, score_<model>...
 """
 import argparse

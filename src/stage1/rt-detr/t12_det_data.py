@@ -5,7 +5,7 @@
   (ảnh dùng chung thư mục symlink det_yolo/images/<split>)
 - Train = tập train chính thức, val = tập val chính thức (dùng để chọn checkpoint và đo định vị).
 
-Chạy:  python src/stage1/t12_det_data.py [--box 50]
+Chạy:  python src/stage1/rt-detr/t12_det_data.py [--box 50]
 """
 import argparse
 import json

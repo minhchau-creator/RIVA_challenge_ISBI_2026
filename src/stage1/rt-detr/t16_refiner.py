@@ -9,7 +9,7 @@ Dữ liệu train: tâm GT (đã đổi sang toạ độ hình học) cộng m�
 Loss = L1(dx, dy) + (1 - IoU box 100 x 100). Augment: 8 biến thể lật/xoay (crop + vector đích), mask dropout 30 %, làm méo mask 20 %.
 Chọn checkpoint theo IoU trung bình trên val (cùng cách sinh độ lệch, seed cố định).
 
-Chạy:  python -u src/stage1/t16_refiner.py --cells fused.csv --epochs 30
+Chạy:  python -u src/stage1/rt-detr/t16_refiner.py --cells fused.csv --epochs 30
 Thử nhỏ (CPU):  --limit_images 8 --epochs 1 --steps 3 --batch 8 --no_pretrained --device cpu
 Kết quả: <RIVA3_WORK>/refiner/{best.pt, log.csv}
 """
