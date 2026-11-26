@@ -3,7 +3,7 @@ torch>=2.1
 torchvision
 timm>=1.0
 ultralytics>=8.3        # RT-DETR (stage 1A)
-cellpose>=4.0           # Cellpose-SAM (stage 0)
+cellpose>=4.0           # Cellpose-SAM (stage 0; chỉ cần khi tự tạo mask thay vì tải từ Google Drive)
 numpy
 pandas
 scipy

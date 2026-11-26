@@ -9,7 +9,7 @@ Pipeline gồm 3 stage (cộng một bước chuẩn bị):
 
 | Stage | Việc | Mô hình | Script |
 |---|---|---|---|
-| 0 | Chuẩn bị | Mask nhân CellposeSAM → bảng nhân, độ lệch toạ độ nhãn | `stage0/stage0_prepare.sh` |
+| 0 | Chuẩn bị (**bắt buộc trước stage 1**) | Mask nhân CellposeSAM (**tự tải từ Google Drive**) → bảng nhân, độ lệch toạ độ nhãn | `stage0/stage0_prepare.sh` |
 | **1** | **Phát hiện tế bào** (tâm + điểm det, chưa phân lớp) | **1A** RT-DETR-X + P2 tự train → nút ảnh **train** (để HỌC stage 2) · **1B** Center-DETR (Co-DINO Swin-L, đội Yan Kong) → nút ảnh **val / test / final** (để DỰ ĐOÁN) | `stage1/stage1_detect.py` (gọi qua `stage1_detect.sh`) |
 | **2** | **Phân loại từng tế bào** | **v5**: UNI2-h + LoRA, head 9 lớp (8 + nền) · **v6**: head cây HGB trên đặc trưng của v5 + đặc trưng nhân CellposeSAM | `stage2/stage2_classify.sh` |
 | **3** | **Hậu xử lý → file nộp** | chỉnh logit τ, gộp trùng, `conf = det^α · p(c) · p_tb^γ`, top-8 lớp, box 100 px | `stage3/stage3_postprocess.sh` |
@@ -124,7 +124,7 @@ bash src/stage3/stage3_postprocess.sh     # -> submission_best.csv ở gốc rep
 
 | Stage | Thời gian ước lượng (RTX 5090) |
 |---|---|
-| 0 | khoảng 1–2 giờ |
+| 0 | vài phút (tải mask từ Drive); khoảng 1–2 giờ nếu tự tạo mask |
 | 1A | khoảng 6–10 giờ |
 | 1B | khoảng 15 phút (GPU cũ) hoặc khoảng 4 giờ (CPU) |
 | 2 | khoảng 10–14 giờ |
@@ -134,7 +134,8 @@ bash src/stage3/stage3_postprocess.sh     # -> submission_best.csv ở gốc rep
 
 ## Lưu ý về tái lập kết quả
 - **Val của bản Co-DETR bị thổi phồng.** Center-DETR của đội Kong được train trên train + val, nên mAP val in ra ở stage 3 cao hơn thực tế. Chỉ so sánh công bằng bằng điểm Kaggle final.
-- **Mask nhân:** đồ án dùng CellposeSAM đã fine-tune; repo dùng **Cellpose-SAM công khai** (`cpsam`). Khi thay mask bằng SAM công khai, mAP val chỉ đổi khoảng .002–.004, nên kết quả có thể lệch nhẹ.
+- **Mask nhân:** stage 0 **tự tải** bộ mask đã dùng cho bài nộp (CellposeSAM fine-tune, 1109 ảnh, 16 MB) từ [Google Drive](https://drive.google.com/file/d/1sv47GlKRMM0b0dK0JFRs9leSCngT6MRg/view?usp=sharing) vào `RIVA_MASK_DIR`, để tái lập đúng kết quả. Có thể tải tay rồi giải nén sao cho có `RIVA_MASK_DIR/{train,val,test_prelim,test_final}/*.npz`. Ảnh nào thiếu mask (hoặc đặt `NO_MASK_DOWNLOAD=1`) sẽ được tạo bằng **Cellpose-SAM công khai** (`cpsam`). Mask này khác bản fine-tune, nên kết quả có thể lệch nhẹ: thay mask bằng SAM công khai từng làm mAP val đổi khoảng .002–.004.
+- **Thứ tự stage:** stage 1 cần `label_bias.json` (đổi toạ độ nhãn sang toạ độ hình học), `nuclei.csv` và mask từ stage 0; stage 2 cũng cần mask (đặc trưng hình thái nhân). Thiếu `label_bias.json`, code **không báo lỗi** mà tự coi độ lệch là 0, nên kết quả lệch khoảng 1 px. Vì vậy luôn chạy stage 0 trước.
 - **Tính ngẫu nhiên:** seed được cố định, nhưng train trên GPU khác vẫn có thể lệch nhẹ. Sai lệch final trong khoảng ±.005 nằm trong mức nhiễu của bộ test.
 - **Ràng buộc dữ liệu:** chỉ dùng dữ liệu RIVA. Các trọng số pretrain dùng chung là UNI2-h, COCO (RT-DETR) và Objects365 / COCO + RIVA (Center-DETR của đội Kong).
 

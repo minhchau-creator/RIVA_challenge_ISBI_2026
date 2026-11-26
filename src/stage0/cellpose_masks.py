@@ -17,18 +17,19 @@ SUB = {"train": "train", "val": "val", "test": "test_prelim", "final": "test_fin
 
 
 def main(a):
+    todo = [(s, n, MASK_DIR / SUB[s] / (Path(n).stem + ".npz")) for s in a.splits for n in images_of(s)]
+    todo = [t for t in todo if not t[2].exists()]                         # ảnh đã có mask (ví dụ tải từ Google Drive) -> bỏ qua
+    print(f"[s00] {len(todo)} ảnh chưa có mask", flush=True)
+    if not todo:
+        return
     from cellpose import models
     m = models.CellposeModel(gpu=True); t0 = time.time()
-    for s in a.splits:
-        names = images_of(s); od = MASK_DIR / SUB[s]; od.mkdir(parents=True, exist_ok=True)
-        for k, n in enumerate(names):
-            out = od / (Path(n).stem + ".npz")
-            if out.exists():
-                continue
-            masks = m.eval(load_image(n), diameter=a.diameter or None, batch_size=a.bs)[0]
-            np.savez_compressed(out, mask=masks.astype(np.int32))
-            if (k + 1) % 50 == 0 or k + 1 == len(names):
-                print(f"[s00] {s}: {k + 1}/{len(names)} ảnh | {(time.time() - t0) / 60:.1f} phút", flush=True)
+    for k, (s, n, out) in enumerate(todo):
+        out.parent.mkdir(parents=True, exist_ok=True)
+        masks = m.eval(load_image(n), diameter=a.diameter or None, batch_size=a.bs)[0]
+        np.savez_compressed(out, mask=masks.astype(np.int32))
+        if (k + 1) % 50 == 0 or k + 1 == len(todo):
+            print(f"[s00] {k + 1}/{len(todo)} ảnh | {(time.time() - t0) / 60:.1f} phút", flush=True)
     print(f"-> {MASK_DIR}", flush=True)
 
 
