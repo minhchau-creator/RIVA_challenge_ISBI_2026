@@ -23,9 +23,9 @@ src/
 ├─ config.py · features.py · geom.py   ← module dùng chung cho mọi stage
 ├─ riva_env.example.sh · requirements.txt · architecture.png · README.md
 ├─ stage0/   chuẩn bị          stage0_prepare.sh · cellpose_masks.py · t10_nuclei.py · t11_label_bias.py
-├─ stage1/   phát hiện tế bào   stage1_detect.sh · stage1_detect.py · setup_codetr_env.sh
-│                               1A RT-DETR: t12_det_data.py · t13_rtdetr.py · rtdetr-x-p2.yaml · t15_fuse.py · t16_refiner.py · t17_refine.py · t18_match_nodes.py
-│                               1B Center-DETR: infer_codetr.py · codetr_points.py
+├─ stage1/   phát hiện tế bào   stage1_detect.sh · stage1_detect.py · t18_match_nodes.py · README.md (cách chạy, vì sao 2 detector)
+│   ├─ rt-detr/   1A (ảnh train + val):   t12_det_data.py · t13_rtdetr.py · rtdetr-x-p2.yaml · t15_fuse.py · t16_refiner.py · t17_refine.py
+│   └─ co-detr/   1B (ảnh test / final):  setup_codetr_env.sh · infer_codetr.py · codetr_points.py
 ├─ stage2/   phân loại          stage2_classify.sh · morph_stats.py · t62_mslora.py (v5) · t90_group_tree.py (v6)
 │                               + module phụ: t31_fusion · t32_stage3 · t33_node_feats · t34_e2e_lora · graph_data · t74_gnn_dedup · t76_gnn_context · t93_endo_mask · t123_avg_folds
 └─ stage3/   hậu xử lý → nộp    stage3_postprocess.sh · t51_submit.py · t92_class_ap.py
