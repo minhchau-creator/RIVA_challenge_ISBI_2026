@@ -1,0 +1,47 @@
+cat > .gitignore <<'EOF'
+# Python
+__pycache__/
+*.py[cod]
+*.so
+
+# dataset 
+*.png 
+*.csv
+data
+outputs
+
+# bash 
+*.bash
+
+# folder nang 
+checkpoints 
+nuclei_ft 
+old_cellposeSAM
+RIVA_mask 
+
+
+# Virtual environments
+.venv/
+venv/
+env/
+*.env
+
+# Conda/environment files
+.env
+
+# Jupyter
+.ipynb_checkpoints/
+
+# IDE
+.vscode/
+
+# OS metadata
+.Zone.Identifier
+*:Zone.Identifier
+
+# Logs and generated files
+*.log
+EOF
+# file đường dẫn riêng của từng máy + log
+src/riva_env.sh
+logs/
