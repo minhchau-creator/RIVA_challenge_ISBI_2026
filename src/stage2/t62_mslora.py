@@ -705,7 +705,8 @@ def train(a, dev):
             scaler.step(opt); scaler.update(); sched.step(); opt.zero_grad(set_to_none=True); step += 1
             if T_semi is not None:
                 T_semi.update()
-            if step % a.eval_every == 0 or step == a.steps:
+            over = a.max_hours > 0 and (time.time() - t0) / 3600 > a.max_hours  # chốt thời gian (Kaggle cắt phiên ở 12 giờ) -> đo lần cuối rồi dừng
+            if step % a.eval_every == 0 or step == a.steps or over:
                 s = scores(*run_eval(model, vl, dev), va.gid.to_numpy())
                 mem = torch.cuda.max_memory_allocated() / 1e9 if dev.type == "cuda" else 0
                 print(f"fold {f} bước {step}/{a.steps} loss {run / a.eval_every:.3f} | fold giữ lại: macro-F1 {s['macro_f1']:.4f} acc {s['acc']:.4f}"
@@ -717,6 +718,9 @@ def train(a, dev):
                 if crit > best:
                     best, best_state = crit, (lora_state(bb), model.head_state(), step)
                 model.train()
+            if over:
+                print(f"   [max_hours] {a.max_hours} giờ -> dừng ở bước {step}/{a.steps}, giữ checkpoint tốt nhất (bước {best_state[2]})", flush=True)
+                break
         reset_lora(bb, best_state[0]); model.load_state_dict(best_state[1], strict=False)
         P, O, Y = run_eval(model, vl, dev); s = scores(P, O, Y, va.gid.to_numpy())
         h = scores(*run_eval(model, hl, dev), hold.gid.to_numpy()) if len(hold) else {}
@@ -825,6 +829,7 @@ if __name__ == "__main__":
     ap.add_argument("--group_w", type=float, default=0.0, help="thiết kế 1: trọng số CE ở mức NHÓM lớp trên head phẳng (0 = tắt), ví dụ 0.3")
     ap.add_argument("--group_scheme", default="advisor", choices=list(GROUP_SCHEMES), help="advisor: NILM | INFL | ENDO | vảy bất thường; lesion: không tổn thương | tổn thương")
     ap.add_argument("--slide_pow", type=float, default=1.0, help="A: 1 = sampler như cũ; 0 = trong mỗi lớp, mọi SLIDE cùng tổng trọng số; 0.5 = ở giữa")
+    ap.add_argument("--max_hours", type=float, default=0.0, help="dừng train sau N giờ (0 = không), giữ checkpoint tốt nhất — cho Kaggle (giới hạn 12 giờ / lần)")
     ap.add_argument("--semi", action="store_true", help="bán giám sát thầy (EMA) – trò trên tế bào KHÔNG nhãn của ảnh train (cần --bg)")
     ap.add_argument("--u_w", type=float, default=1.0); ap.add_argument("--u_ramp", type=int, default=500); ap.add_argument("--ema", type=float, default=0.999)
     ap.add_argument("--tau", type=float, default=0.9, help="ngưỡng tin cậy nhãn giả (trên p(c | tế bào) sau DA)"); ap.add_argument("--tau_min", type=float, default=0.5)

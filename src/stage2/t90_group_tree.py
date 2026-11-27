@@ -351,6 +351,21 @@ def policy_feats(K, cache):
     return out
 
 
+def ctx_from(Kt_ctx, Bc, Zc, K, B, Zp, R, A):
+    """#2 · sửa lệch train/test: R (z, log p trừ mặt bằng ẢNH) và A[:, 4] (số nút trong 100 px) tính theo TẬP NÚT CỦA DETECTOR KHÁC (RT-DETR, như lúc
+    train head) thay vì tập nút đang dự đoán (Co-DETR). Mặt bằng ảnh = trung bình có trọng số p_tb của các nút ngữ cảnh; nút đang xét giữ z / log p của chính nó."""
+    Pc = softmax(Bc); wc = np.clip(Pc[:, :BG].sum(1), 1e-3, None); Lc = np.clip(Bc, -12, 0); L = np.clip(B, -12, 0)
+    R = R.copy(); A = A.copy(); by = Kt_ctx.groupby("image_filename", sort=False).indices; XYc = Kt_ctx[["x", "y"]].to_numpy(float); XY = K[["x", "y"]].to_numpy(float)
+    for f, idx in K.groupby("image_filename", sort=False).indices.items():
+        j = by.get(f)
+        if j is None or not len(j):
+            continue
+        ww = wc[j] / wc[j].sum(); R[idx, :Zp.shape[1]] = Zp[idx] - ww @ Zc[j]; R[idx, Zp.shape[1]:] = L[idx] - ww @ Lc[j]
+        tr = cKDTree(XYc[j]); n = np.array([len(v) for v in tr.query_ball_point(XY[idx], 100)], np.float32)
+        A[idx, 4] = n - (tr.query(XY[idx])[0] <= 8)                          # không tính nút ngữ cảnh trùng chính tế bào này (như bản gốc bỏ chính nó)
+    return R, A
+
+
 def make_parts(K, B, Zp, M, A, need_nb, Dk=None, extra=None):
     v, ph = v5_feats(B); R, I, C = image_rel(K, B, Zp); p = dict(v5=v, ph=ph, z=Zp, A=A, B=M, R=R, I=I, C=C, L=local_rel(K, B, Zp, REG_R))
     if Dk is not None:
@@ -469,7 +484,15 @@ def main(a):
         lab = Kt.Y.to_numpy() < BG; print(f"probe trên {lab.sum()} nút train có nhãn:", flush=True); probe(Pt["z"][lab], Pt["R"][lab], Dk[:nt][lab], Kt.fold.to_numpy()[lab])
     ev = []
     for f in range(N_FOLDS):                                                  # đặc trưng val/test theo TỪNG model v5 fold f
-        df = aligned(a.base_fold.format(f=f), Ke, splits); Bf = joint_logp(df); ev.append((Bf, make_parts(Ke, Bf, apply_pca(np.load(D / f"z_eval_f{f}.npy", mmap_mode="r"), pca), M[nt:], A[nt:], need_nb, None if Dk is None else Dk[nt:], {**{g: v[nt:] for g, v in X.items()}, **({"det": df.det_score.to_numpy()} if a.obj != "none" else {})})))
+        df = aligned(a.base_fold.format(f=f), Ke, splits); Bf = joint_logp(df); Zf = apply_pca(np.load(D / f"z_eval_f{f}.npy", mmap_mode="r"), pca)
+        pf = make_parts(Ke, Bf, Zf, M[nt:], A[nt:], need_nb, None if Dk is None else Dk[nt:], {**{g: v[nt:] for g, v in X.items()}, **({"det": df.det_score.to_numpy()} if a.obj != "none" else {})})
+        if a.ctx_save:                                                         # #2: ngữ cảnh ảnh từ tập nút RT-DETR (t76/<ctx_save>) như lúc train
+            Dc = WORK / "t76" / a.ctx_save; Kc = pd.read_csv(Dc / "keepers.csv"); Kce = Kc.iloc[int((Kc.split == "train").sum()):].reset_index(drop=True)
+            Bc = joint_logp(aligned(a.ctx_base_fold.format(f=f), Kce, splits)); Zc = apply_pca(np.load(Dc / f"z_eval_f{f}.npy", mmap_mode="r"), pca)
+            pf["R"], pf["A"] = ctx_from(Kce, Bc, Zc, Ke, Bf, Zf, pf["R"], pf["A"])
+            if f == 0:
+                print(f"#2 ngữ cảnh ảnh từ {a.ctx_save} ({len(Kce)} nút val/test, {Kce.image_filename.nunique()} ảnh) thay cho tập nút đang dự đoán ({len(Ke)} nút)", flush=True)
+        ev.append((Bf, pf))
     print(f"đặc trưng xong ({time.time() - t0:.0f}s) | engine {a.engine} | depth {a.depth} iters {a.iters} lr {a.lr} leaf {a.leaf} cw_pow {a.cw_pow}", flush=True)
     ann = pd.read_csv(ANN_DIR / "train.csv")[["image_filename", "x", "y", "width", "height", "class"]]; gv = pd.read_csv(ANN_DIR / "val.csv")[["image_filename", "x", "y", "width", "height", "class"]]
     dv = aligned(a.base, Ke[vm], ["val"]); Bv = joint_logp(dv); P0 = softmax(Bv); m0 = fold_map(dv, P0, gv, a); a0, g0 = acc(P0, Ye[vm]); fold = Kt.fold.to_numpy()
@@ -537,6 +560,8 @@ if __name__ == "__main__":
     ap.add_argument("--bounds", type=float, nargs="*", default=[], help="R1b: giới hạn tanh ±c cho hiệu chỉnh của cấu hình đầu tiên so với v5, ví dụ 1 2 3; kết hợp --mix --mix_base <cfg>_b1 để chọn c theo lớp bằng CV")
     ap.add_argument("--tv", action="store_true", help="bản nộp: head học thêm trên nút val có nhãn (ghi pred <cfg>_tv<suffix>); KHÔNG còn đánh giá được trên val")
     ap.add_argument("--suffix", default="", help="hậu tố tên file pred / results, ví dụ _cw05")
+    ap.add_argument("--ctx_save", default="", help="#2: lấy mặt bằng ảnh (R) và số nút lân cận (A[:, 4]) từ tập nút của t76/<ctx_save> (ví dụ ms_bg = RT-DETR) khi dự đoán val/test")
+    ap.add_argument("--ctx_base_fold", default="MS_bg_f{f}", help="#2: file pred v5 từng fold trên tập nút ngữ cảnh")
     ap.add_argument("--split_k", type=int, default=0, help="tách mỗi lớp trong --split_cls thành k lớp con (k-means trên PCA z, trong từng fold train); 0/1 = tắt")
     ap.add_argument("--split_cls", nargs="+", default=["INFL"]); ap.add_argument("--split_dims", type=int, default=32, help="số chiều PCA z dùng để phân cụm")
     main(ap.parse_args())
