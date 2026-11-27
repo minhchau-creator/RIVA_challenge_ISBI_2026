@@ -67,7 +67,7 @@ def stage_1a(a):
 # ---------------- 1B · Center-DETR (ảnh VAL / TEST / FINAL) ----------------
 def stage_1b(a):
     lst = WORK / "codetr_imgs.txt"
-    items = [(s, n) for s in ("val", "test", "final") for n in images_of(s)]
+    items = list({n: (s, n) for s in ("val", "test", "final") for n in images_of(s)}.values())   # bỏ trùng (Kaggle vòng final: test = final)
     assert items, "không tìm thấy ảnh val / test / final (kiểm tra RIVA_IMG_DIR, RIVA_FINAL_IMG_DIR)"
     lst.write_text("".join(f"{s}\t{n}\t{image_path(n)}\n" for s, n in items))
     home = Path(os.environ["CODETR_HOME"]); env = os.environ.get("CODETR_CONDA_ENV", "codetr")

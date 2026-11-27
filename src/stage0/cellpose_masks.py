@@ -17,8 +17,13 @@ SUB = {"train": "train", "val": "val", "test": "test_prelim", "final": "test_fin
 
 
 def main(a):
-    todo = [(s, n, MASK_DIR / SUB[s] / (Path(n).stem + ".npz")) for s in a.splits for n in images_of(s)]
-    todo = [t for t in todo if not t[2].exists()]                         # ảnh đã có mask (ví dụ tải từ Google Drive) -> bỏ qua
+    todo, seen = [], set()
+    for s in a.splits:
+        for n in images_of(s):
+            st = Path(n).stem
+            if st in seen or any((MASK_DIR / d / (st + ".npz")).exists() for d in SUB.values()):   # đã có mask ở BẤT KỲ thư mục con nào -> bỏ qua
+                continue                                                   # (bộ dữ liệu Kaggle vòng final: 'test' và 'final' là cùng 69 ảnh)
+            seen.add(st); todo.append((s, n, MASK_DIR / SUB[s] / (st + ".npz")))
     print(f"[s00] {len(todo)} ảnh chưa có mask", flush=True)
     if not todo:
         return
