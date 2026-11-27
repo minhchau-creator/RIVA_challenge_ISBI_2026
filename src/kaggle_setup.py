@@ -55,11 +55,25 @@ def main(a):
     work, out = WORKING / "work", WORKING / "outputs"
     work.mkdir(parents=True, exist_ok=True); out.mkdir(parents=True, exist_ok=True)
     if art and not (work / "nodes_codetr.csv").exists():
-        print("[kaggle] chép kết quả trung gian ->", work, flush=True)
-        shutil.copytree(art, work, dirs_exist_ok=True)
+        # dataset có thể gồm nhiều file zip (riva-artifacts-part*.zip); Kaggle giải nén mỗi zip vào thư mục riêng HOẶC thẳng vào gốc dataset
+        # -> gộp mọi phần vào work (mỗi zip chứa đường dẫn tương đối so với RIVA3_WORK: nodes.csv, ms_bg/, t76/ms_bg/, stage4/ ...)
+        root = Path(art)
+        while root.parent != INP and INP in root.parents:
+            root = root.parent
+        parts = [d for d in root.iterdir() if d.is_dir() and d.name.startswith("riva-artifacts")] or [root]
+        if root not in parts and any(f.is_file() for f in root.iterdir()):
+            parts.append(root)
+        for d in parts:
+            print("[kaggle] chép", d, "->", work, flush=True)
+            for c in d.iterdir():
+                if c.is_dir() and c.name.startswith("riva-artifacts"):
+                    continue
+                (shutil.copytree(c, work / c.name, dirs_exist_ok=True) if c.is_dir() else shutil.copy(c, work / c.name))
         lg = work / "logs"                                                 # codetr_raw_*.csv của server nằm trong logs/
         for f in lg.glob("codetr_raw_*.csv") if lg.exists() else []:
             shutil.copy(f, work / f.name)
+        miss = [f for f in ("nodes.csv", "nodes_codetr.csv", "label_bias.json", "ms_bg", "t76/ms_bg", "t76/ms_bgC", "stage4/pred_MS_bgC_t90_flat_allR_cw0.csv") if not (work / f).exists()]
+        print("[kaggle] THIẾU:", miss) if miss else print("[kaggle] đủ kết quả trung gian")
     env = f"""# tạo bởi src/kaggle_setup.py
 export RIVA_IMG_DIR={img}
 export RIVA_ANN_DIR={ann}
