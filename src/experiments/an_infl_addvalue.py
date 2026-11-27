@@ -31,8 +31,8 @@ def main():
     from sklearn.preprocessing import StandardScaler
     F = pd.read_csv(OUT / "an_infl" / "cell_features.csv"); F = F[F.split == "train"].reset_index(drop=True)
     P = pd.read_csv(WORK / "stage4" / "pred_MS_bg_oofall.csv"); P = P[P.y_label >= 0].reset_index(drop=True)
-    L = P[[f"logit_{c}" for c in range(9)]].to_numpy(np.float64); L = L - L.max(1, keepdims=True); Pr = np.exp(L) / np.exp(L).sum(1, keepdims=True)
-    ptb = np.clip(Pr[:, :8].sum(1), 1e-6, 1 - 1e-6); V = np.c_[np.log(np.clip(Pr[:, :8] / ptb[:, None], 1e-9, 1)), np.log(ptb / (1 - ptb))]
+    # t62 ghi: logit_c = log p(c | tế bào) (8 lớp), plab = p_tb = 1 − p_nền
+    ptb = np.clip(P.plab.to_numpy(np.float64), 1e-6, 1 - 1e-6); V = np.c_[P[[f"logit_{c}" for c in range(len(CLASSES))]].to_numpy(np.float64), np.log(ptb / (1 - ptb))]
     vcols = [f"v5_lp_{c}" for c in CLASSES] + ["v5_logit_ptb"]; idx = np.full(len(F), -1)
     by = {f: g for f, g in P.groupby("image_filename")}
     for f, ii in F.groupby("image_filename").indices.items():
