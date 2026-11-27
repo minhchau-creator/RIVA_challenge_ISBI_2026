@@ -225,6 +225,10 @@ def model(a, n_cls):
             return make_pipeline(imp, StandardScaler(), LogisticRegression(C=0.05, max_iter=3000))
         from sklearn.neural_network import MLPClassifier
         return make_pipeline(imp, StandardScaler(), MLPClassifier(hidden_layer_sizes=(128,), alpha=1e-2, early_stopping=True, max_iter=300, random_state=SEED))
+    if a.engine == "tabpfn":                                                    # TabPFN v2: transformer tiền huấn luyện trên dữ liệu bảng TỔNG HỢP (không dữ liệu thật), học trong ngữ cảnh
+        import torch
+        from tabpfn import TabPFNClassifier
+        return TabPFNClassifier(n_estimators=a.tabpfn_n, device="cuda" if torch.cuda.is_available() else "cpu", ignore_pretraining_limits=True, random_state=SEED)
     if a.engine == "lgbm":
         from lightgbm import LGBMClassifier
         return LGBMClassifier(n_estimators=a.iters, max_depth=a.depth, num_leaves=2 ** a.depth, learning_rate=a.lr, subsample=0.8, subsample_freq=1, colsample_bytree=0.5,
@@ -237,7 +241,7 @@ def fit(a, X, y, classes):
     yy = np.searchsorted(classes, y); present = np.unique(yy); yy = np.searchsorted(present, yy); w = None   # lớp vắng trong fold (ASCH ít) -> bỏ, xác suất 0
     if a.cw_pow:
         c = np.bincount(yy).astype(float); w = ((c.sum() / np.maximum(c, 1)) ** a.cw_pow)[yy]; w = w / w.mean()
-    m = model(a, len(present)); m = m.fit(X, yy, **({"sample_weight": w} if w is not None and a.engine not in ("rf", "et", "lr", "mlp") else {})); cols = present[np.asarray(m.classes_).astype(int)]
+    m = model(a, len(present)); m = m.fit(X, yy, **({"sample_weight": w} if w is not None and a.engine not in ("rf", "et", "lr", "mlp", "tabpfn") else {})); cols = present[np.asarray(m.classes_).astype(int)]
 
     def pred(Xn):
         P = np.zeros((len(Xn), len(classes)), np.float32); P[:, cols] = m.predict_proba(Xn)
@@ -543,7 +547,7 @@ def main(a):
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
-    ap.add_argument("--cfg", nargs="+", default=list(CFG), choices=list(CFG)); ap.add_argument("--engine", choices=["hgb", "xgb", "lgbm", "rf", "et", "lr", "mlp"], default="hgb")
+    ap.add_argument("--cfg", nargs="+", default=list(CFG), choices=list(CFG)); ap.add_argument("--engine", choices=["hgb", "xgb", "lgbm", "rf", "et", "lr", "mlp", "tabpfn"], default="hgb"); ap.add_argument("--tabpfn_n", type=int, default=4, help="số bản TabPFN (hoán vị đặc trưng) trung bình")
     ap.add_argument("--depth", type=int, default=3); ap.add_argument("--iters", type=int, default=300); ap.add_argument("--lr", type=float, default=0.05); ap.add_argument("--leaf", type=int, default=40)
     ap.add_argument("--cw_pow", type=float, default=0.0, help="trọng số lớp (tổng/số mẫu)^pow; 0 = không, để τ của t51 lo tần suất lớp"); ap.add_argument("--pca", type=int, default=64)
     ap.add_argument("--save", default="ms_bg"); ap.add_argument("--oof", default="MS_bg_oofall"); ap.add_argument("--base", default="MS_bg"); ap.add_argument("--base_fold", default="MS_bg_f{f}")
