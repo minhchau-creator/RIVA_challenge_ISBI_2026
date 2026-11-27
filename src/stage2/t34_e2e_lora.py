@@ -66,10 +66,18 @@ class CkptBlock(nn.Module):
         return self.blk(x, *args, **kw)
 
 
+def _amp_dtype():
+    """bf16 trên GPU Ampere trở lên (RTX 30xx/40xx/50xx, A100); fp16 trên GPU cũ không có bf16 phần cứng (T4, P100 của Kaggle)."""
+    return torch.bfloat16 if torch.cuda.is_available() and torch.cuda.get_device_capability()[0] >= 8 else torch.float16
+
+
+AMP_DT = _amp_dtype()
+
+
 def lora_backbone(name, dev, r, ckpt=True):
     m = load_backbone(name, str(dev))
     if dev.type == "cuda":
-        m = m.to(torch.bfloat16)                                          # bf16: ổn định hơn fp16 khi có gradient
+        m = m.to(AMP_DT)                                                  # bf16 (ổn định hơn) nếu GPU hỗ trợ, ngược lại fp16
     for blk in m.blocks:
         blk.attn.qkv = LoRAQKV(blk.attn.qkv, r)
     for p in m.parameters():
@@ -164,7 +172,7 @@ def forward(bb, net, batch, dev):
 def evaluate(bb, net, loader, dev, n_out):
     net.eval(); L, Y = [], []
     for batch in loader:
-        with torch.autocast(dev.type, dtype=torch.bfloat16, enabled=dev.type == "cuda"):
+        with torch.autocast(dev.type, dtype=AMP_DT, enabled=dev.type == "cuda"):
             lg, _, y = forward(bb, net, batch, dev)
         L.append(lg.float().cpu().numpy()); Y.append(y.cpu().numpy())
     L, Y = np.concatenate(L), np.concatenate(Y)
@@ -227,7 +235,7 @@ def train(a, dev):
         if dev.type == "cuda":
             torch.cuda.reset_peak_memory_stats()
         for i, batch in enumerate(tl, 1):
-            with torch.autocast(dev.type, dtype=torch.bfloat16, enabled=dev.type == "cuda"):
+            with torch.autocast(dev.type, dtype=AMP_DT, enabled=dev.type == "cuda"):
                 lg, od, y = forward(bb, net, batch, dev)
             loss = focal_ordinal_loss(lg, od, y, cw, ord_w=a.ord_w) / a.accum
             loss.backward(); run += loss.item()

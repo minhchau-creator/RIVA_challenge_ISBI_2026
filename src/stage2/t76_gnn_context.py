@@ -93,7 +93,7 @@ def prepare(a):
 def dump(a, dev):
     from numpy.lib.format import open_memmap
     from features import morph_raw, morph_features
-    from t34_e2e_lora import lora_backbone, reset_lora
+    from t34_e2e_lora import lora_backbone, reset_lora, AMP_DT
     from t62_mslora import MSLoRA, make_views, parse_views, raw_image
     D = root(a); K = pd.read_csv(D / "keepers.csv") if (D / "keepers.csv").exists() else prepare(a)
     tr = np.flatnonzero(K.split.to_numpy() == "train"); ev = np.flatnonzero(K.split.to_numpy() != "train")
@@ -110,7 +110,7 @@ def dump(a, dev):
     c0 = cks[fids[0]]; views = parse_views(c0["views"])
     bb = lora_backbone(c0["backbone"], dev, c0["rank"], ckpt=False)
     model = MSLoRA(bb, len(views), c0["hier"], c0["obj"], c0.get("obj_mlp", False), c0.get("bg", False)).to(dev).eval()
-    with torch.autocast(dev.type, dtype=torch.bfloat16, enabled=dev.type == "cuda"):
+    with torch.autocast(dev.type, dtype=AMP_DT, enabled=dev.type == "cuda"):
         dim = model.encode([torch.zeros(1, 3, inp, inp).to(dev) for _, _, inp in views]).shape[1]
     ztr = D / "z_train.npy"
     Ztr = open_memmap(ztr, mode="r+" if ztr.exists() else "w+", dtype=np.float16, shape=(len(tr), dim))
@@ -122,7 +122,7 @@ def dump(a, dev):
             idx = idx_all[sub]; img = raw_image(f)
             for i in range(0, len(idx), a.eval_bs):
                 xs = [x.to(dev) for x in make_views(img, XY[idx[i:i + a.eval_bs]], views)]
-                with torch.autocast(dev.type, dtype=torch.bfloat16, enabled=dev.type == "cuda"):
+                with torch.autocast(dev.type, dtype=AMP_DT, enabled=dev.type == "cuda"):
                     z = model.encode(xs)
                 target[offset(idx[i:i + a.eval_bs])] = z.float().cpu().numpy().astype(np.float16)
 

@@ -47,7 +47,7 @@ from features import MEAN, STD
 from geom import extract_patches, dihedral_tensor
 from t18_match_nodes import assign_folds, slide_of
 from t31_fusion import class_weights
-from t34_e2e_lora import lora_backbone, lora_state, reset_lora
+from t34_e2e_lora import lora_backbone, lora_state, reset_lora, AMP_DT
 
 N_CLS = len(CLASSES)
 UPOOL = None
@@ -386,7 +386,7 @@ class SemiTeacher:
     @torch.no_grad()
     def pseudo(self, model, xw):
         self._swap(); was = model.training; model.eval()
-        with torch.autocast(xw[0].device.type, dtype=torch.bfloat16, enabled=xw[0].is_cuda):
+        with torch.autocast(xw[0].device.type, dtype=AMP_DT, enabled=xw[0].is_cuda):
             out = model(xw)[0].float()
         model.train(was); self._swap()
         pc = F.softmax(out[:, :N_CLS], 1); ptb = 1 - F.softmax(out, 1)[:, N_CLS] if out.shape[1] > N_CLS else torch.ones(len(out), device=out.device)
@@ -534,7 +534,7 @@ def run_eval(model, loader, dev):
     model.eval(); P, O, Y = [], [], []
     for batch in loader:
         xs, y = [t.to(dev, non_blocking=True) for t in batch[:-2]], batch[-2]
-        with torch.autocast(dev.type, dtype=torch.bfloat16, enabled=dev.type == "cuda"):
+        with torch.autocast(dev.type, dtype=AMP_DT, enabled=dev.type == "cuda"):
             out, _, ob = model(xs)
         p = leaf_logp(out, model.hier, model.bg).exp().cpu().numpy(); P.append(p)
         O.append(p.sum(1) if model.bg else torch.sigmoid(ob.float()).cpu().numpy() if ob is not None else np.ones(len(y)))
@@ -670,11 +670,12 @@ def train(a, dev):
             torch.cuda.reset_peak_memory_stats()
         if a.semi:
             T_semi = SemiTeacher(model, prior, a)
+        scaler = torch.amp.GradScaler("cuda", enabled=dev.type == "cuda" and AMP_DT == torch.float16)   # fp16 (T4 / P100): co giãn loss tránh tràn gradient
         model.train(); opt.zero_grad(set_to_none=True)
         for i, batch in enumerate(tl, 1):
             nb_ = 3 if TUT is not None else 2
             xs, y, q = [t.to(dev, non_blocking=True) for t in batch[:-nb_]], batch[-2].to(dev), batch[-1].to(dev)
-            with torch.autocast(dev.type, dtype=torch.bfloat16, enabled=dev.type == "cuda"):
+            with torch.autocast(dev.type, dtype=AMP_DT, enabled=dev.type == "cuda"):
                 out, od, ob = model(xs)
             loss = loss_fn(out, od, ob, y, cw, a, q)
             if TUT is not None:                                            # MSE thuộc tính CONCH, bỏ dòng không có mục tiêu
@@ -692,16 +693,16 @@ def train(a, dev):
                 ub = [t.to(dev, non_blocking=True) for t in next(ul_it)]; nv = len(views)
                 lab_u, keep_u = T_semi.pseudo(model, ub[:nv])
                 if keep_u.any():
-                    with torch.autocast(dev.type, dtype=torch.bfloat16, enabled=dev.type == "cuda"):
+                    with torch.autocast(dev.type, dtype=AMP_DT, enabled=dev.type == "cuda"):
                         ou = model([x[keep_u] for x in ub[nv:]])[0]
                     ramp = min(1.0, step / max(1, a.u_ramp))
                     loss = loss + a.u_w * ramp * F.cross_entropy(ou[:, :N_CLS].float(), lab_u[keep_u])
             loss = loss / a.accum
-            loss.backward(); run += loss.item()
+            scaler.scale(loss).backward(); run += loss.item()
             if i % a.accum:
                 continue
-            torch.nn.utils.clip_grad_norm_([p for g in groups for p in g["params"]], 1.0)
-            opt.step(); sched.step(); opt.zero_grad(set_to_none=True); step += 1
+            scaler.unscale_(opt); torch.nn.utils.clip_grad_norm_([p for g in groups for p in g["params"]], 1.0)
+            scaler.step(opt); scaler.update(); sched.step(); opt.zero_grad(set_to_none=True); step += 1
             if T_semi is not None:
                 T_semi.update()
             if step % a.eval_every == 0 or step == a.steps:
@@ -774,7 +775,7 @@ def predict(a, dev):
                 for k in ks:
                     for jit in ([None, (1.0, 1.0, 0.0)] if a.pred_gray else [None]):    # --pred_gray: trung bình bản màu + bản xám
                         xs = [x.to(dev) for x in make_views(img, xy[i:i + a.eval_bs], views, k, jit, tuple(a.ctx_fade) if a.ctx_fade else None, lab=lab)]
-                        with torch.autocast(dev.type, dtype=torch.bfloat16, enabled=dev.type == "cuda"):
+                        with torch.autocast(dev.type, dtype=AMP_DT, enabled=dev.type == "cuda"):
                             out, _, ob = model(xs)
                         P[idx[i:i + a.eval_bs]] += leaf_logp(out, model.hier, bg).exp().cpu().numpy()
                         O[idx[i:i + a.eval_bs]] += torch.sigmoid(ob.float()).cpu().numpy() if ob is not None else 1.0
