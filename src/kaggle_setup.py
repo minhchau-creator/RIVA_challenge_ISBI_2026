@@ -49,12 +49,19 @@ def main(a):
     global INP, WORKING
     INP, WORKING = Path(a.input), Path(a.working)
     ann, img, final, art = find(a)
+    if not art and any(INP.rglob("riva-artifacts-part*.zip")):
+        art = "(file zip, sẽ giải nén)"
     print(f"[kaggle] nhãn: {ann or 'KHÔNG THẤY'}\n[kaggle] ảnh: {img or 'KHÔNG THẤY'} "
           f"({', '.join(f'{s} {pngs(Path(img) / s)}' for s in ('train', 'val', 'test')) if img else ''})\n"
           f"[kaggle] ảnh final: {final or 'KHÔNG THẤY -> thêm --final_dir'} ({pngs(Path(final)) if final else 0} ảnh)\n[kaggle] kết quả trung gian: {art or 'KHÔNG THẤY (chưa gắn dataset riva-artifacts?)'}")
     work, out = WORKING / "work", WORKING / "outputs"
     work.mkdir(parents=True, exist_ok=True); out.mkdir(parents=True, exist_ok=True)
-    if art and not (work / "nodes_codetr.csv").exists():
+    zips = sorted(p for p in INP.rglob("riva-artifacts-part*.zip")) if INP.exists() else []
+    if zips and not (work / "nodes_codetr.csv").exists():                  # Kaggle giữ nguyên file zip (upload qua API) -> tự giải nén
+        import zipfile
+        for z in zips:
+            print("[kaggle] giải nén", z, "->", work, flush=True); zipfile.ZipFile(z).extractall(work)
+    if art and Path(art).exists() and not (work / "nodes_codetr.csv").exists():
         # dataset có thể gồm nhiều file zip (riva-artifacts-part*.zip); Kaggle giải nén mỗi zip vào thư mục riêng HOẶC thẳng vào gốc dataset
         # -> gộp mọi phần vào work (mỗi zip chứa đường dẫn tương đối so với RIVA3_WORK: nodes.csv, ms_bg/, t76/ms_bg/, stage4/ ...)
         root = Path(art)
