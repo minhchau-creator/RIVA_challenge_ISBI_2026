@@ -478,6 +478,34 @@ def supcon_queue(zp, lab, Qz, Ql, t, Wn):
     return -(((sim - logden) * pos).sum(1)[has] / pos.sum(1)[has]).mean()
 
 
+# Nhãn MỀM theo Bethesda cho SupCon mềm: ASCUS / ASCH là phạm trù "nằm giữa" -> chia một phần sang lớp lân cận
+SOFT_LABELS = {"INFL": {"INFL": 0.9, "NILM": 0.1}, "ASCUS": {"ASCUS": 0.6, "INFL": 0.2, "LSIL": 0.2}, "ASCH": {"ASCH": 0.6, "HSIL": 0.3, "INFL": 0.1}}
+
+
+def soft_label_sim():
+    """(9, 9) độ giống nhãn = cosine của vector nhãn mềm (chỉ số 8 = nền, one-hot). Ví dụ ASCUS~LSIL .30, ASCH~HSIL .45, ASCUS~HSIL 0."""
+    S = torch.eye(N_CLS + 1)
+    for c, d in SOFT_LABELS.items():
+        S[ID[c]] = 0
+        for k, v in d.items():
+            S[ID[c], ID[k]] = v
+    S = F.normalize(S, dim=1)
+    return S @ S.T
+
+
+def supcon_soft_queue(zp, lab, Qz, Ql, t, M):
+    """SupCon MỀM: với mỗi neo i, phân phối mục tiêu trên ứng viên j (batch + hàng đợi, trừ chính nó) tỉ lệ với độ giống nhãn M[y_i, y_j];
+    loss = cross-entropy giữa phân phối đó và softmax(cos(z_i, z_j) / t). -> khoảng cách trong z phản ánh khoảng cách nhãn Bethesda."""
+    allz, alll = torch.cat([zp, Qz]), torch.cat([lab, Ql])
+    sim = (zp @ allz.T / t).float()
+    B = len(zp); self_m = torch.zeros_like(sim, dtype=torch.bool); self_m[torch.arange(B), torch.arange(B)] = True
+    W = M.to(sim.device)[lab][:, alll].masked_fill(self_m, 0.0); tot = W.sum(1); has = tot > 0
+    if not has.any():
+        return sim.sum() * 0.0
+    logp = F.log_softmax(sim.masked_fill(self_m, -1e4), 1)
+    return -((W / tot.clamp(min=1e-12)[:, None]) * logp).sum(1)[has].mean()
+
+
 GROUP_SCHEMES = {"advisor": [["NILM"], ["INFL"], ["ENDO"], ["ASCUS", "LSIL", "ASCH", "HSIL", "SCC"]],   # đề xuất của thầy (LSIL, ENDO: xếp tạm)
                  "lesion": [["NILM", "INFL", "ENDO"], ["ASCUS", "LSIL", "ASCH", "HSIL", "SCC"]]}        # không tổn thương / tổn thương
 
@@ -603,7 +631,7 @@ def train(a, dev):
         w = w * cnt ** (a.slide_pow - 1.0)                                 # slide_pow 0: mỗi slide cùng tổng trọng số trong lớp; 1: như cũ
         print(f"--slide_pow {a.slide_pow}: trọng số mẫu chia cho (số mẫu cùng lớp & slide)^{1 - a.slide_pow:g} "
               f"({tab.image_filename.map(slide_of).nunique()} slide)")
-    Wn = hard_neg_matrix(a.hard_beta) if a.supcon else None
+    Wn = hard_neg_matrix(a.hard_beta) if a.supcon else None; Ms = soft_label_sim() if a.supcon_soft else None
     if a.group_w:
         assert a.bg and not a.hier, "--group_w cần --bg và head phẳng"
         Gm = group_matrix(a.group_scheme); print(f"--group_w {a.group_w} --group_scheme {a.group_scheme}: {GROUP_SCHEMES[a.group_scheme]} + nền", flush=True)
@@ -687,7 +715,7 @@ def train(a, dev):
             if a.supcon:                                                   # B: SupCon trên z (gradient vào LoRA), nhãn 9 lớp (nền = 8)
                 zp = F.normalize(model.proj(model.last_z.float()).float(), dim=1)
                 lab = torch.where((y >= 0) & (q >= 0.5), y, torch.full_like(y, N_CLS))
-                loss = loss + a.supcon * supcon_queue(zp, lab, Qz, Ql, a.supcon_t, Wn)
+                loss = loss + a.supcon * (supcon_soft_queue(zp, lab, Qz, Ql, a.supcon_t, Ms) if Ms is not None else supcon_queue(zp, lab, Qz, Ql, a.supcon_t, Wn))
                 Qz = torch.cat([zp.detach(), Qz])[:a.supcon_queue]; Ql = torch.cat([lab, Ql])[:a.supcon_queue]
             if T_semi is not None:                                         # nhãn giả: CE trên p(c | tế bào) 8 lớp của bản MẠNH, KHÔNG đụng cột nền
                 ub = [t.to(dev, non_blocking=True) for t in next(ul_it)]; nv = len(views)
@@ -838,6 +866,7 @@ if __name__ == "__main__":
     ap.add_argument("--u_strong", type=float, default=0.4, help="biên độ jitter sáng / tương phản / bão hoà cho bản mạnh"); ap.add_argument("--u_det_pow", type=float, default=1.0, help="lấy mẫu tế bào không nhãn ∝ det_score^pow")
     ap.add_argument("--supcon", type=float, default=0.0, help="B: trọng số loss SupCon trên z (0 = tắt), ví dụ 0.1")
     ap.add_argument("--supcon_t", type=float, default=0.1); ap.add_argument("--supcon_queue", type=int, default=2048)
+    ap.add_argument("--supcon_soft", action="store_true", help="SupCon MỀM: dương / âm theo độ giống nhãn mềm Bethesda (ASCUS giữa INFL-LSIL, ASCH gần HSIL); cần --supcon > 0")
     ap.add_argument("--hard_beta", type=float, default=2.0, help="B: trọng số cặp âm thuộc cặp lớp hay nhầm (1 = không ưu tiên)")
     ap.add_argument("--tutor", action="store_true", help="CONCH gia sư: nhiệm vụ phụ đoán 39 thuộc tính CONCH (t76/<--tutor_save>/t96_attr.npy) khi train; test không cần CONCH")
     ap.add_argument("--tutor_w", type=float, default=0.1); ap.add_argument("--tutor_save", default="ms_bg")
