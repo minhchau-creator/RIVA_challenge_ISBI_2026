@@ -15,4 +15,10 @@ python -u "$SRC/stage2/t62_mslora.py" --save $SAVE --predict --pred_name $P --sp
 step "3/3 mAP val (hậu xử lý v6) + AP từng lớp"
 python -u "$SRC/stage3/t51_submit.py" --preds $P --topk 8 --alpha 1.25 --box 100 --dedup 8 --merge_px 16 --gamma 1 --la_tau 1 --out exp_${SAVE}_f0 2>&1 | grep -a -E "mAP [0-9]"
 python -u "$SRC/stage3/t92_class_ap.py" exp_${SAVE}_f0 2>&1 | grep -v -i -E "warn|pytree" | tail -n 12
+if [ "${CODETR:-1}" = 1 ]; then                                          # điểm FINAL thật cho so sánh 1 fold: v5 fold 0 (không head v6) trên nút Co-DETR
+  step "4/4 v5 fold 0 dự đoán nút Co-DETR (val + final) -> file nộp v5-1-fold"
+  python -u "$SRC/stage2/t62_mslora.py" --save $SAVE --nodes nodes_codetr.csv --predict --pred_name ${P}C --splits val test --folds 0 2>&1 | grep -a -E "nút|Error|Traceback"
+  python -u "$SRC/stage3/t51_submit.py" --preds ${P}C --topk 8 --alpha 1.25 --box 100 --dedup 8 --merge_px 16 --gamma 1 --la_tau 1 --out sub_${SAVE}_f0 2>&1 | grep -a -E "mAP [0-9]|final"
+  cp "$RIVA3_OUT/sub_${SAVE}_f0/results_final.csv" "/kaggle/working/submission_${SAVE}_f0.csv" && echo "-> /kaggle/working/submission_${SAVE}_f0.csv"
+fi
 step "DONE $SAVE"
