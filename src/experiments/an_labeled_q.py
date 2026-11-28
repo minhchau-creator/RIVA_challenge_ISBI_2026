@@ -53,12 +53,15 @@ def main():
     if fc.exists():
         D = pd.read_csv(fc)
     else:
-        rows = []
+        rows = []; miss = 0
         for k, (f, g) in enumerate(nuc[nuc.image_filename.isin(need)].groupby("image_filename")):
-            rows.append(feats_image(f, g))
+            try:
+                rows.append(feats_image(f, g))
+            except (KeyError, FileNotFoundError):                               # ảnh test sơ bộ (chỉ có trên server) -> bỏ, không dùng cho bản nộp final
+                miss += 1
             if (k + 1) % 200 == 0:
                 print(f"[q] đặc trưng {k + 1} ảnh ({(time.time() - t0) / 60:.1f} phút)", flush=True)
-        D = pd.concat(rows, ignore_index=True); D.to_csv(fc, index=False, float_format="%.4f")
+        D = pd.concat(rows, ignore_index=True); D.to_csv(fc, index=False, float_format="%.4f"); print(f"[q] bỏ {miss} ảnh không có file ảnh", flush=True)
     ann = load_annotations(); gxy = to_geom(ann[["x", "y"]].to_numpy()); G = {f: gxy[i] for f, i in ann.groupby("image_filename").indices.items()}
     split = dict(zip(ann.image_filename, ann.split)); D["split"] = D.image_filename.map(split).fillna("test"); D["d_gt"] = np.inf
     for f, ii in D.groupby("image_filename").indices.items():

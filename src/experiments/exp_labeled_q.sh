@@ -1,7 +1,7 @@
 #!/bin/bash
 # Điểm 'được gán nhãn' q từ nhân CellposeSAM, nhân vào conf (plab *= q^δ). CPU ~15-25 phút (gồm stage 0 nếu chưa có nuclei.csv). Chạy từ gốc repo.
 # Chọn δ trên val SẠCH (detector tự train RT-DETR, hậu xử lý v8); Co-DETR val bị thổi phồng (chỉ xem). File nộp Co-DETR cho từng δ.
-source "$(dirname "$0")/../_common.sh"; set -e
+source "$(dirname "$0")/../_common.sh"; set -e -o pipefail
 [ -f "$RIVA3_WORK/nuclei.csv" ] || bash "$SRC/stage0/stage0_prepare.sh"
 python -u "$SRC/experiments/an_labeled_q.py" 2>&1 | grep --line-buffered -a -v -i warn
 for d in 0 0.25 0.5 1 2; do
