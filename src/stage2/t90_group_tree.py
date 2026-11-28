@@ -457,6 +457,32 @@ def mix_by_class(a, base, cvP, valP, cvd, cvg, dv, gv, vm, Ke, cv0):
         write_pred(a, "mix" + ("_" + "_".join(a.mix_force) if a.mix_force else ""), Ke, Pe)
 
 
+def node_ap(score, pos):
+    o = np.argsort(-score, kind="stable"); t = pos[o]; tp = np.cumsum(t)
+    return float((tp / np.arange(1, len(t) + 1) * t).sum() / max(t.sum(), 1))
+
+
+def perm_imp(hd, parts, B, Y, P0, g, rows, reps=3):
+    """Mức quan trọng hoán vị theo NHÓM đặc trưng trên fold giữ lại g: xáo trộn các hàng của cả nhóm (giữ tương quan trong nhóm), đo mức tụt
+    AUC của p(c) giữa các tế bào có nhãn (c vs mọi lớp khác) và AP mức nút của p(c, tế bào) trên mọi nút (kể cả nền). p_tb của v5 không bị xáo."""
+    from sklearn.metrics import roc_auc_score
+    lab = Y < BG
+
+    def met(P):
+        r = {"acc": float((P[lab, :BG].argmax(1) == Y[lab]).mean())}
+        for c in range(BG):
+            pos = Y == c
+            if pos.sum() >= 5:
+                r[f"AUC_{CLASSES[c]}"] = roc_auc_score(pos[lab], P[lab, c]); r[f"AP_{CLASSES[c]}"] = node_ap(P[:, c], pos)
+        return r
+    base = met(P0); rng = np.random.default_rng(SEED + g)
+    for grp in hd.cfeat:
+        ms = []
+        for _ in range(reps):
+            q = dict(parts); q[grp] = parts[grp][rng.permutation(len(Y))]; ms.append(met(hd.joint(q, B)))
+        rows.append(dict(fold=g, nhom=grp, n_cot=parts[grp].shape[1], **{k: base[k] - np.mean([m[k] for m in ms]) for k in base}))
+
+
 def main(a):
     global REG_R
     REG_R = a.reg_r; t0 = time.time(); D = root(a); K = pd.read_csv(D / "keepers.csv"); nt = int((K.split == "train").sum()); Kt = K.iloc[:nt].reset_index(drop=True); Ke = K.iloc[nt:].reset_index(drop=True)
@@ -508,13 +534,31 @@ def main(a):
     cvP, valP, cvd, cvg = {}, {}, {}, {}
     for g in range(N_FOLDS):
         h = np.flatnonzero(fold == g); cvd[g] = dt.iloc[h].reset_index(drop=True); cvg[g] = ann[ann.image_filename.isin(set(Kt.image_filename[h]))]
+    PI = []
     for cfg in a.cfg:
-        gains = []; cvP[cfg] = {}
+        gains = []; cvP[cfg] = {}; PI = []
         for g in range(N_FOLDS):
             tr, h = np.flatnonzero(fold != g), np.flatnonzero(fold == g)
             hd = Head(a, cfg, {k: v[tr] for k, v in Pt.items()}, Yt[tr]); Ph = hd.joint({k: v[h] for k, v in Pt.items()}, Bt[h])
             m = fold_map(cvd[g], Ph, cvg[g], a); gains.append(m - cv0[g]); cvP[cfg][g] = Ph
+            if a.perm:
+                perm_imp(hd, {k: v[h] for k, v in Pt.items()}, Bt[h], Yt[h], Ph, g, PI)
             print(f"   {cfg} CV fold {g}: v5 {cv0[g]:.4f} -> {m:.4f} ({m - cv0[g]:+.4f}) ({time.time() - t0:.0f}s)", flush=True)
+        if a.perm and PI:
+            RES.mkdir(parents=True, exist_ok=True); T = pd.DataFrame(PI); T.to_csv(RES / f"perm_{cfg}{a.suffix}.csv", index=False, float_format="%.5f"); M_ = T.groupby("nhom", sort=False).mean(numeric_only=True)
+            M_["AP_TB8"] = M_[[c for c in M_ if c.startswith("AP_")]].mean(1); M_["AUC_TB8"] = M_[[c for c in M_ if c.startswith("AUC_")]].mean(1)
+            pd.set_option("display.width", 250)
+            print(f"\n== {cfg}: MỨC QUAN TRỌNG HOÁN VỊ theo nhóm (tụt khi xáo nhóm đó, TB 5 fold x 3 lần; lớn = head dựa nhiều)\n"
+                  + M_[["n_cot", "AUC_ASCUS", "AP_ASCUS", "AUC_ASCH", "AP_ASCH", "AUC_TB8", "AP_TB8", "acc"]].round(4).to_string(), flush=True)
+            print("   (tất cả các lớp) ΔAUC:\n" + M_[[c for c in M_ if c.startswith("AUC_") and c != "AUC_TB8"]].round(4).to_string(), flush=True)
+        if a.save_oof:                                                          # xác suất OOF v6 + v5 trên nút train (cho an_prob_profile.py)
+            O = np.zeros((nt, BG + 1)); [O.__setitem__(np.flatnonzero(fold == g), cvP[cfg][g]) for g in range(N_FOLDS)]
+            Q = softmax(Bt); df_ = Kt[["node_id", "image_filename", "fold"]].copy(); df_["Y"] = Yt
+            for c in range(BG + 1):
+                df_[f"v6_{c}"] = O[:, c]
+            for c in range(BG + 1):
+                df_[f"v5_{c}"] = Q[:, c]
+            dst = WORK / "stage4" / f"oof_t90_{cfg}{a.suffix}.csv"; df_.to_csv(dst, index=False, float_format="%.6f"); print(f"   -> {dst}", flush=True)
         hd = Head(a, cfg, Pt, Yt); Pe = np.mean([hd.joint(p, Bf) for Bf, p in ev], 0); valP[cfg] = Pe
         mv = fold_map(dv, Pe[vm], gv, a); av, gg = acc(Pe[vm], Ye[vm])
         rows.append(dict(cfg=cfg, cv_map=np.mean(list(cv0.values())) + np.mean(gains), cv_gain=np.mean(gains), cv_pos=f"{int((np.array(gains) > 0).sum())}/{N_FOLDS}", val_map=mv, val_gain=mv - m0, val_acc=av, val_group_acc=gg))
@@ -547,7 +591,7 @@ def main(a):
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
-    ap.add_argument("--cfg", nargs="+", default=list(CFG), choices=list(CFG)); ap.add_argument("--engine", choices=["hgb", "xgb", "lgbm", "rf", "et", "lr", "mlp", "tabpfn"], default="hgb"); ap.add_argument("--tabpfn_n", type=int, default=4, help="số bản TabPFN (hoán vị đặc trưng) trung bình")
+    ap.add_argument("--cfg", nargs="+", default=list(CFG), choices=list(CFG)); ap.add_argument("--engine", choices=["hgb", "xgb", "lgbm", "rf", "et", "lr", "mlp", "tabpfn"], default="hgb"); ap.add_argument("--perm", action="store_true", help="đo mức quan trọng hoán vị theo nhóm đặc trưng trong CV"); ap.add_argument("--save_oof", action="store_true", help="lưu xác suất OOF v6 / v5 trên nút train -> stage4/oof_t90_<cfg><suffix>.csv"); ap.add_argument("--tabpfn_n", type=int, default=4, help="số bản TabPFN (hoán vị đặc trưng) trung bình")
     ap.add_argument("--depth", type=int, default=3); ap.add_argument("--iters", type=int, default=300); ap.add_argument("--lr", type=float, default=0.05); ap.add_argument("--leaf", type=int, default=40)
     ap.add_argument("--cw_pow", type=float, default=0.0, help="trọng số lớp (tổng/số mẫu)^pow; 0 = không, để τ của t51 lo tần suất lớp"); ap.add_argument("--pca", type=int, default=64)
     ap.add_argument("--save", default="ms_bg"); ap.add_argument("--oof", default="MS_bg_oofall"); ap.add_argument("--base", default="MS_bg"); ap.add_argument("--base_fold", default="MS_bg_f{f}")
