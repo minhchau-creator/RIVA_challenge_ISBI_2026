@@ -31,6 +31,7 @@ if [ "$PART" != post ]; then
   done
 fi
 [ "$PART" = train ] && { step "DONE train ($(el) phút)"; exit 0; }
+if [ "$PART" = all ] && [ $(( $(el) + 270 )) -gt $(( BUDGET * 60 )) ]; then echo "=== đã train xong nhưng không đủ ~4,5 giờ cho phần post trong phiên này -> chạy version mới với PART=post"; exit 0; fi
 for f in 0 1 2 3 4; do [ -f "$W/$SAVE/fold$f.pt" ] || { echo "=== THIẾU fold $f -> chưa chạy post được"; exit 0; }; done
 step "2 OOF ảnh train (nút RT-DETR) -> pred_${P}_oofall | đã chạy $(el) phút"
 [ -f "$W/stage4/pred_${P}_oofall.csv" ] || python -u "$SRC/stage2/t62_mslora.py" --save $SAVE --predict --oof --oof_all --pred_name ${P}_oofall --splits train 2>&1 | grep -a -E "nút|Error|Traceback"
