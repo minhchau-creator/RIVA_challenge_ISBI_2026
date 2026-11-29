@@ -386,7 +386,7 @@ class SemiTeacher:
     @torch.no_grad()
     def pseudo(self, model, xw):
         self._swap(); was = model.training; model.eval()
-        with torch.autocast(xw[0].device.type, dtype=AMP_DT, enabled=xw[0].is_cuda):
+        with torch.autocast(xw[0].device.type, dtype=AMP_DT, enabled=xw[0].is_cuda and AMP_DT != torch.float32):
             out = model(xw)[0].float()
         model.train(was); self._swap()
         pc = F.softmax(out[:, :N_CLS], 1); ptb = 1 - F.softmax(out, 1)[:, N_CLS] if out.shape[1] > N_CLS else torch.ones(len(out), device=out.device)
@@ -562,7 +562,7 @@ def run_eval(model, loader, dev):
     model.eval(); P, O, Y = [], [], []
     for batch in loader:
         xs, y = [t.to(dev, non_blocking=True) for t in batch[:-2]], batch[-2]
-        with torch.autocast(dev.type, dtype=AMP_DT, enabled=dev.type == "cuda"):
+        with torch.autocast(dev.type, dtype=AMP_DT, enabled=dev.type == "cuda" and AMP_DT != torch.float32):
             out, _, ob = model(xs)
         p = leaf_logp(out, model.hier, model.bg).exp().cpu().numpy(); P.append(p)
         O.append(p.sum(1) if model.bg else torch.sigmoid(ob.float()).cpu().numpy() if ob is not None else np.ones(len(y)))
@@ -703,7 +703,7 @@ def train(a, dev):
         for i, batch in enumerate(tl, 1):
             nb_ = 3 if TUT is not None else 2
             xs, y, q = [t.to(dev, non_blocking=True) for t in batch[:-nb_]], batch[-2].to(dev), batch[-1].to(dev)
-            with torch.autocast(dev.type, dtype=AMP_DT, enabled=dev.type == "cuda"):
+            with torch.autocast(dev.type, dtype=AMP_DT, enabled=dev.type == "cuda" and AMP_DT != torch.float32):
                 out, od, ob = model(xs)
             loss = loss_fn(out, od, ob, y, cw, a, q)
             if TUT is not None:                                            # MSE thuộc tính CONCH, bỏ dòng không có mục tiêu
@@ -721,7 +721,7 @@ def train(a, dev):
                 ub = [t.to(dev, non_blocking=True) for t in next(ul_it)]; nv = len(views)
                 lab_u, keep_u = T_semi.pseudo(model, ub[:nv])
                 if keep_u.any():
-                    with torch.autocast(dev.type, dtype=AMP_DT, enabled=dev.type == "cuda"):
+                    with torch.autocast(dev.type, dtype=AMP_DT, enabled=dev.type == "cuda" and AMP_DT != torch.float32):
                         ou = model([x[keep_u] for x in ub[nv:]])[0]
                     ramp = min(1.0, step / max(1, a.u_ramp))
                     loss = loss + a.u_w * ramp * F.cross_entropy(ou[:, :N_CLS].float(), lab_u[keep_u])
@@ -807,7 +807,7 @@ def predict(a, dev):
                 for k in ks:
                     for jit in ([None, (1.0, 1.0, 0.0)] if a.pred_gray else [None]):    # --pred_gray: trung bình bản màu + bản xám
                         xs = [x.to(dev) for x in make_views(img, xy[i:i + a.eval_bs], views, k, jit, tuple(a.ctx_fade) if a.ctx_fade else None, lab=lab)]
-                        with torch.autocast(dev.type, dtype=AMP_DT, enabled=dev.type == "cuda"):
+                        with torch.autocast(dev.type, dtype=AMP_DT, enabled=dev.type == "cuda" and AMP_DT != torch.float32):
                             out, _, ob = model(xs)
                         P[idx[i:i + a.eval_bs]] += leaf_logp(out, model.hier, bg).exp().cpu().numpy()
                         O[idx[i:i + a.eval_bs]] += torch.sigmoid(ob.float()).cpu().numpy() if ob is not None else 1.0

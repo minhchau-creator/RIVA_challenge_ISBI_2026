@@ -67,7 +67,12 @@ class CkptBlock(nn.Module):
 
 
 def _amp_dtype():
-    """bf16 trên GPU Ampere trở lên (RTX 30xx/40xx/50xx, A100); fp16 trên GPU cũ không có bf16 phần cứng (T4, P100 của Kaggle)."""
+    """bf16 trên GPU Ampere trở lên (RTX 30xx/40xx/50xx, A100); fp16 trên GPU cũ không có bf16 phần cứng (T4, P100 của Kaggle).
+    Ép bằng biến môi trường RIVA_AMP=fp32|fp16|bf16 (fp32 = tắt autocast, chậm hơn nhưng không tràn số)."""
+    import os
+    forced = {"fp32": torch.float32, "fp16": torch.float16, "bf16": torch.bfloat16}.get(os.environ.get("RIVA_AMP", "").lower())
+    if forced is not None:
+        return forced
     return torch.bfloat16 if torch.cuda.is_available() and torch.cuda.get_device_capability()[0] >= 8 else torch.float16
 
 
@@ -172,7 +177,7 @@ def forward(bb, net, batch, dev):
 def evaluate(bb, net, loader, dev, n_out):
     net.eval(); L, Y = [], []
     for batch in loader:
-        with torch.autocast(dev.type, dtype=AMP_DT, enabled=dev.type == "cuda"):
+        with torch.autocast(dev.type, dtype=AMP_DT, enabled=dev.type == "cuda" and AMP_DT != torch.float32):
             lg, _, y = forward(bb, net, batch, dev)
         L.append(lg.float().cpu().numpy()); Y.append(y.cpu().numpy())
     L, Y = np.concatenate(L), np.concatenate(Y)
@@ -235,7 +240,7 @@ def train(a, dev):
         if dev.type == "cuda":
             torch.cuda.reset_peak_memory_stats()
         for i, batch in enumerate(tl, 1):
-            with torch.autocast(dev.type, dtype=AMP_DT, enabled=dev.type == "cuda"):
+            with torch.autocast(dev.type, dtype=AMP_DT, enabled=dev.type == "cuda" and AMP_DT != torch.float32):
                 lg, od, y = forward(bb, net, batch, dev)
             loss = focal_ordinal_loss(lg, od, y, cw, ord_w=a.ord_w) / a.accum
             loss.backward(); run += loss.item()
