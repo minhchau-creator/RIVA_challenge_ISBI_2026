@@ -31,7 +31,11 @@ def walk(roots):
 
 def find(a):
     roots = [Path(r) for r in a.data_roots if Path(r).exists()]
-    dirs = list(walk(roots))
+    dirs = []
+    for r in roots:                                                        # dừng ở gốc đầu tiên đã có đủ nhãn + ảnh (tránh duyệt /kaggle/input rất lớn)
+        dirs += list(walk([r]))
+        if any("train.csv" in fn and "val.csv" in fn for _, fn in dirs) and any(pngs(d / "train") and pngs(d / "val") for d, _ in dirs):
+            break
     ann = a.ann_dir or next((str(d) for d, fn in dirs if "train.csv" in fn and "val.csv" in fn), "")
     img = a.img_dir or next((str(d) for d, _ in dirs if pngs(d / "train") and pngs(d / "val")), "")
     art = a.artifacts or next((str(d) for d, fn in walk([INP]) if "nodes_codetr.csv" in fn), "")
