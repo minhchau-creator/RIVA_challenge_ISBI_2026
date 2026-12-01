@@ -15,10 +15,10 @@ kaggle datasets download -q -d "$U/$DS" -p "$W/$SAVE" --unzip 2>/dev/null || ech
 find /kaggle/input -path "*/$SAVE/fold*.pt" 2>/dev/null | while read f; do cp -n "$f" "$W/$SAVE/"; done
 ls -la "$W/$SAVE" | grep fold || echo "   chưa có fold nào"
 push() {                                                                     # đẩy fold*.pt lên dataset riêng tư (chỉ LoRA + head, vài MB; KHÔNG public vì giấy phép UNI2-h)
-  d=/kaggle/tmp/ckpt_up; rm -rf $d; mkdir -p $d; cp "$W/$SAVE"/fold*.pt $d/
-  printf '{"title": "%s", "id": "%s/%s", "licenses": [{"name": "CC0-1.0"}]}' "$DS" "$U" "$DS" > $d/dataset-metadata.json
-  if kaggle datasets status "$U/$DS" >/dev/null 2>&1; then kaggle datasets version -q -p $d -m "$1" || true; else kaggle datasets create -q -p $d || true; fi
-  echo "   -> đã đẩy $(ls $d/fold*.pt | wc -l) fold lên $U/$DS"
+  d="${TMPDIR:-/tmp}/riva_ckpt_up_${USER:-u}"; rm -rf "$d"; mkdir -p "$d"; cp "$W/$SAVE"/fold*.pt "$d"/
+  printf '{"title": "%s", "id": "%s/%s", "licenses": [{"name": "CC0-1.0"}]}' "$DS" "$U" "$DS" > "$d"/dataset-metadata.json
+  if kaggle datasets status "$U/$DS" >/dev/null 2>&1; then kaggle datasets version -q -p "$d" -m "$1" || true; else kaggle datasets create -q -p "$d" || true; fi
+  echo "   -> đã đẩy $(ls "$d"/fold*.pt | wc -l) fold lên $U/$DS"
 }
 if [ "$PART" != post ]; then
   for f in ${FOLDS:-0 1 2 3 4}; do
@@ -47,5 +47,5 @@ step "5 head v6 (t90 flat_allR) | đã chạy $(el) phút"
 python -u "$SRC/stage2/t90_group_tree.py" --save $SC --oof ${P}_oofall --base $PC --base_fold "${PC}_f{f}" --cfg flat_allR --suffix _cw0 --write 2>&1 | grep -a -E "CV|val mAP|->" | tail -n 6
 step "6 stage 3 (hậu xử lý v6) -> file nộp"
 python -u "$SRC/stage3/t51_submit.py" --preds ${PC}_t90_flat_allR_cw0 --topk 8 --alpha 1.25 --box 100 --dedup 8 --merge_px 16 --gamma 1 --la_tau 1 --out full_$SAVE 2>&1 | grep -a -E "mAP [0-9]|final"
-cp "$RIVA3_OUT/full_$SAVE/results_final.csv" "/kaggle/working/submission_full_$SAVE.csv"
-step "DONE -> /kaggle/working/submission_full_$SAVE.csv ($(el) phút; val Co-DETR bị thổi phồng, so bằng FINAL với 0.18623)"
+SUB=$([ -d /kaggle/working ] && echo /kaggle/working || echo "$REPO"); cp "$RIVA3_OUT/full_$SAVE/results_final.csv" "$SUB/submission_full_$SAVE.csv"
+step "DONE -> $SUB/submission_full_$SAVE.csv ($(el) phút; val Co-DETR bị thổi phồng, so bằng FINAL với 0.18623)"
