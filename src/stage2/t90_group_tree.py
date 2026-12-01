@@ -40,7 +40,7 @@ RES = OUT / "t90_group_tree"
 LOW, HIGH = [CLASSES.index(c) for c in ("NILM", "INFL", "ASCUS", "LSIL")], [CLASSES.index(c) for c in ("ENDO", "HSIL", "ASCH", "SCC")]
 GROUP_OF = np.zeros(len(CLASSES), int); GROUP_OF[HIGH] = 1
 CFG = {"flat_allRP": ("flat", None, ["v5", "z", "A", "B", "R", "P"]), "flat_allRF": ("flat", None, ["v5", "z", "A", "B", "R", "F"]), "flat_allRE": ("flat", None, ["v5", "z", "A", "B", "R", "E"]), "flat_allRKr": ("flat", None, ["v5", "z", "A", "B", "R", "Kr"]), "flat_allRKKr": ("flat", None, ["v5", "z", "A", "B", "R", "K", "Kr"]), "flat_allRK": ("flat", None, ["v5", "z", "A", "B", "R", "K"]), "flat_allRKi": ("flat", None, ["v5", "z", "A", "B", "R", "Ki"]), "flat_allRT": ("flat", None, ["v5", "z", "A", "B", "R", "T"]), "flat_allRTc": ("flat", None, ["v5", "z", "A", "B", "R", "Tc"]), "flat_allL": ("flat", None, ["v5", "z", "A", "B", "L"]), "flat_allRL": ("flat", None, ["v5", "z", "A", "B", "R", "L"]), "flat_allRC": ("flat", None, ["v5", "z", "A", "B", "R", "C"]), "flat_allR_pair": ("flat", None, ["v5", "z", "A", "B", "R"]),
-       "flat_allRC_pair": ("flat", None, ["v5", "z", "A", "B", "R", "C"]), "flat_allRD": ("flat", None, ["v5", "z", "A", "B", "R", "D"]), "flat_allR": ("flat", None, ["v5", "z", "A", "B", "R"]), "flat_allI": ("flat", None, ["v5", "z", "A", "B", "I"]), "flat_allRI": ("flat", None, ["v5", "z", "A", "B", "R", "I"]),
+       "flat_allRC_pair": ("flat", None, ["v5", "z", "A", "B", "R", "C"]), "flat_allRD": ("flat", None, ["v5", "z", "A", "B", "R", "D"]), "flat_allR": ("flat", None, ["v5", "z", "A", "B", "R"]), "flat_allRU": ("flat", None, ["v5", "z", "A", "B", "R", "U"]), "flat_allI": ("flat", None, ["v5", "z", "A", "B", "I"]), "flat_allRI": ("flat", None, ["v5", "z", "A", "B", "R", "I"]),
        "flat_v5": ("flat", None, ["v5"]), "flat_vz": ("flat", None, ["v5", "z"]), "flat_vzA": ("flat", None, ["v5", "z", "A"]), "flat_all": ("flat", None, ["v5", "z", "A", "B"]),"G5_all": ("v5", None, ["v5", "z", "A", "B"]), "G5_A": ("v5", None, ["v5", "A"]),
        "G5_all_hard": ("hard", None, ["v5", "z", "A", "B"]), "GX_all": ("tree", ["v5", "z", "A", "B"], ["v5", "z", "A", "B"]), "GX_nb": ("tree", ["v5", "z", "A", "B", "nb"], ["v5", "z", "A", "B"])}
 
@@ -200,11 +200,60 @@ def v5_feats(B):
     return np.c_[np.clip(B, -12, 0), np.log(ph) - np.log1p(-ph)].astype(np.float32), ph
 
 
+SEV = np.array([{"NILM": 0.0, "ENDO": 0.0, "INFL": 0.5, "ASCUS": 1.0, "LSIL": 2.0, "ASCH": 3.0, "HSIL": 4.0, "SCC": 5.0}[c] for c in CLASSES])   # thang Bethesda (trục vảy)
+TRIADS = [("ASCH", "HSIL", "INFL"), ("ASCUS", "LSIL", "INFL"), ("HSIL", "SCC", "ASCH"), ("ASCUS", "NILM", "LSIL")]
+
+
+def dir_feats(B):
+    """Nhóm U (v9 #2, kiểu DUC): độ MÂU THUẪN từ xác suất v5. Mỗi bộ 3 lớp láng giềng: m = tổng p, H3 = entropy chuẩn hoá trong 3 lớp (≈ U_data);
+    + entropy 8 lớp, top1 − top2, vị trí trên thang Bethesda E[s] và độ trải Std[s]. 4·2 + 4 = 12 cột."""
+    P = softmax(B)[:, :BG]; P = P / np.clip(P.sum(1, keepdims=True), 1e-8, None); out = []
+    for t in TRIADS:
+        S3 = P[:, [CLASSES.index(c) for c in t]]; m = S3.sum(1); Q = S3 / np.clip(m[:, None], 1e-12, None)
+        out += [m, -(Q * np.log(np.clip(Q, 1e-12, 1))).sum(1) / np.log(3)]
+    s2 = -np.sort(-P, 1); mu = P @ SEV; sd = np.sqrt(np.clip(P @ SEV ** 2 - mu ** 2, 0, None))
+    out += [-(P * np.log(np.clip(P, 1e-12, 1))).sum(1) / np.log(BG), s2[:, 0] - s2[:, 1], mu, sd]
+    return np.stack(out, 1).astype(np.float32)
+
+
+class EDLBoost:
+    """v9 #3: cây boosting xuất EVIDENCE (Dirichlet), không xuất softmax. α_c = exp(f_c) + 1, p = α / Σα (kỳ vọng Dirichlet).
+    Loss (Sensoy 2018, rủi ro Bayes của CE): Σ_c y_c (ψ(S) − ψ(α_c)) + λ Σ_c (1 − y_c) e_c (phạt evidence lớp sai). XGBoost + objective tự viết (grad / hess chéo)."""
+
+    def __init__(self, a, k):
+        self.a, self.k = a, k
+
+    def fit(self, X, y, sample_weight=None):
+        import xgboost as xgb
+        from scipy.special import polygamma
+        K, n, a = self.k, len(y), self.a; Y = np.eye(K)[y]; w = np.ones(n) if sample_weight is None else np.asarray(sample_weight, float); w = (w / w.mean())[:, None]
+
+        def obj(pred, _d):
+            F = np.clip(np.asarray(pred, np.float64).reshape(n, K), -10, 10); e = np.exp(F); A = e + 1; S = A.sum(1, keepdims=True)
+            dA = polygamma(1, S) - Y * polygamma(1, A) + a.edl_lam * (1 - Y)                 # ∂L/∂α_c
+            g = dA * e; h = (polygamma(2, S) - Y * polygamma(2, A)) * e * e + dA * e        # ∂L/∂f_c, ∂²L/∂f_c² (chéo)
+            return (w * g).reshape(np.shape(pred)), (w * np.maximum(np.abs(h), 1e-4)).reshape(np.shape(pred))
+        prm = dict(num_class=K, max_depth=a.depth, eta=a.lr, subsample=0.8, colsample_bytree=0.5, reg_lambda=1.0, min_child_weight=a.leaf / 4, tree_method="hist",
+                   seed=SEED, nthread=8, disable_default_eval_metric=1, base_score=0.0)
+        self.bst = xgb.train(prm, xgb.DMatrix(X), num_boost_round=a.iters, obj=obj); self.classes_ = np.arange(K)
+        return self
+
+    def alpha(self, X):
+        import xgboost as xgb
+        F = np.asarray(self.bst.predict(xgb.DMatrix(X), output_margin=True)).reshape(len(X), self.k)
+        return np.exp(np.clip(F, -10, 10)) + 1
+
+    def predict_proba(self, X):
+        A = self.alpha(X); return A / A.sum(1, keepdims=True)
+
+
 def assemble(parts, names):
     return np.concatenate([parts[n] for n in names], 1)
 
 
 def model(a, n_cls):
+    if a.engine == "edl":
+        return EDLBoost(a, n_cls)
     if a.engine == "xgb":
         from xgboost import XGBClassifier
         return XGBClassifier(n_estimators=a.iters, max_depth=a.depth, learning_rate=a.lr, subsample=0.8, colsample_bytree=0.5, reg_lambda=1.0, min_child_weight=a.leaf / 4, tree_method="hist", random_state=SEED, n_jobs=8,
@@ -371,7 +420,7 @@ def ctx_from(Kt_ctx, Bc, Zc, K, B, Zp, R, A):
 
 
 def make_parts(K, B, Zp, M, A, need_nb, Dk=None, extra=None):
-    v, ph = v5_feats(B); R, I, C = image_rel(K, B, Zp); p = dict(v5=v, ph=ph, z=Zp, A=A, B=M, R=R, I=I, C=C, L=local_rel(K, B, Zp, REG_R))
+    v, ph = v5_feats(B); R, I, C = image_rel(K, B, Zp); p = dict(v5=v, ph=ph, z=Zp, A=A, B=M, R=R, I=I, C=C, L=local_rel(K, B, Zp, REG_R), U=dir_feats(B))
     if Dk is not None:
         p["D"] = Dk
     p.update(extra or {})
@@ -591,7 +640,7 @@ def main(a):
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
-    ap.add_argument("--cfg", nargs="+", default=list(CFG), choices=list(CFG)); ap.add_argument("--engine", choices=["hgb", "xgb", "lgbm", "rf", "et", "lr", "mlp", "tabpfn"], default="hgb"); ap.add_argument("--perm", action="store_true", help="đo mức quan trọng hoán vị theo nhóm đặc trưng trong CV"); ap.add_argument("--save_oof", action="store_true", help="lưu xác suất OOF v6 / v5 trên nút train -> stage4/oof_t90_<cfg><suffix>.csv"); ap.add_argument("--tabpfn_n", type=int, default=4, help="số bản TabPFN (hoán vị đặc trưng) trung bình")
+    ap.add_argument("--cfg", nargs="+", default=list(CFG), choices=list(CFG)); ap.add_argument("--engine", choices=["hgb", "xgb", "lgbm", "rf", "et", "lr", "mlp", "tabpfn", "edl"], default="hgb"); ap.add_argument("--edl_lam", type=float, default=0.01, help="engine edl: hệ số phạt evidence lớp sai"); ap.add_argument("--perm", action="store_true", help="đo mức quan trọng hoán vị theo nhóm đặc trưng trong CV"); ap.add_argument("--save_oof", action="store_true", help="lưu xác suất OOF v6 / v5 trên nút train -> stage4/oof_t90_<cfg><suffix>.csv"); ap.add_argument("--tabpfn_n", type=int, default=4, help="số bản TabPFN (hoán vị đặc trưng) trung bình")
     ap.add_argument("--depth", type=int, default=3); ap.add_argument("--iters", type=int, default=300); ap.add_argument("--lr", type=float, default=0.05); ap.add_argument("--leaf", type=int, default=40)
     ap.add_argument("--cw_pow", type=float, default=0.0, help="trọng số lớp (tổng/số mẫu)^pow; 0 = không, để τ của t51 lo tần suất lớp"); ap.add_argument("--pca", type=int, default=64)
     ap.add_argument("--save", default="ms_bg"); ap.add_argument("--oof", default="MS_bg_oofall"); ap.add_argument("--base", default="MS_bg"); ap.add_argument("--base_fold", default="MS_bg_f{f}")
