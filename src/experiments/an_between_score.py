@@ -20,7 +20,8 @@ from config import WORK, CLASSES   # noqa: E402
 K = len(CLASSES); V6 = "MS_bgC_t90_flat_allR_cw0"; V5 = "MS_bgC"
 NB = {"ASCUS": ("LSIL", "INFL"), "ASCH": ("HSIL", "INFL")}
 VARS = [("raw", 0)] + [("geo", w) for w in (0.25, 0.5, 0.75, 1.0)] + [("add", w) for w in (0.25, 0.5, 1.0, 2.0)] + [("ud", w) for w in (0.1, 0.25, 0.5, 1.0)]
-WRITE = [("geo", 0.5), ("add", 0.5), ("ud", 0.25)]           # luôn ghi pred cho t51 (cố định trước, tránh chọn theo val nhỏ)
+BOTH = ("ASCUS", "ASCH")
+WRITE = [("geo", 0.5, BOTH), ("add", 0.5, BOTH), ("ud", 0.25, BOTH), ("geo", 0.5, ("ASCH",)), ("ud", 0.5, ("ASCH",))]   # pred cho t51 (cố định trước)
 
 
 def node_ap(score, pos):
@@ -90,12 +91,12 @@ def main():
     T.to_csv(WORK / "stage4" / "between_score_eval.csv", index=False, float_format="%.5f")
     # ghi pred cho t51: thay cột ASCUS/ASCH của v6 bằng điểm mới, giữ trung bình mỗi lớp như cũ, chuẩn hoá lại hàng
     d, P = load_pred(V6)
-    for kind, w in WRITE:
+    for kind, w, cls in WRITE:
         Q = P.copy()
-        for c in NB:
+        for c in cls:
             i = CLASSES.index(c); s = score(P, c, kind, w); Q[:, i] = s * P[:, i].mean() / max(s.mean(), 1e-12)
         Q /= Q.sum(1, keepdims=True); q = d.copy(); q[[f"logit_{c}" for c in range(K)]] = np.log(np.clip(Q, 1e-12, 1))
-        name = f"{V6}_btw_{kind}{w:g}".replace(".", "p"); q.to_csv(WORK / "stage4" / f"pred_{name}.csv", index=False, float_format="%.6f"); print(f"   -> pred_{name}.csv", flush=True)
+        name = (f"{V6}_btw_{kind}{w:g}" + ("" if len(cls) > 1 else "_" + cls[0])).replace(".", "p"); q.to_csv(WORK / "stage4" / f"pred_{name}.csv", index=False, float_format="%.6f"); print(f"   -> pred_{name}.csv", flush=True)
     print("=== DONE", flush=True)
 
 
