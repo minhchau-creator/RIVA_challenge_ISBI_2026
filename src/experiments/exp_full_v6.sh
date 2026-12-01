@@ -11,10 +11,11 @@ P=${SAVE^^}; PC=${P}C; SC=${SAVE}C; DS=riva-ckpt-$(echo "$SAVE" | tr '_' '-' | t
 el() { echo $(( ($(date +%s) - T0) / 60 )); }                                # phút đã chạy
 mkdir -p "$W/$SAVE"
 step "0 khôi phục checkpoint $SAVE (dataset $U/$DS + /kaggle/input)"
-kaggle datasets download -q -d "$U/$DS" -p "$W/$SAVE" --unzip 2>/dev/null || echo "   (chưa có dataset $U/$DS)"
+[ -n "${NO_KAGGLE:-}" ] && echo "   NO_KAGGLE: không tải checkpoint từ dataset" || kaggle datasets download -q -d "$U/$DS" -p "$W/$SAVE" --unzip 2>/dev/null || echo "   (chưa có dataset $U/$DS)"
 { find /kaggle/input -path "*/$SAVE/fold*.pt" 2>/dev/null || true; } | while read f; do cp -n "$f" "$W/$SAVE/"; done
 ls -la "$W/$SAVE" | grep fold || echo "   chưa có fold nào"
-push() {                                                                     # đẩy fold*.pt lên dataset riêng tư (chỉ LoRA + head, vài MB; KHÔNG public vì giấy phép UNI2-h)
+push() {
+  [ -n "${NO_KAGGLE:-}" ] && { echo "   NO_KAGGLE: không đẩy checkpoint"; return 0; }   # đẩy fold*.pt lên dataset riêng tư (chỉ LoRA + head, vài MB; KHÔNG public vì giấy phép UNI2-h)
   d="${TMPDIR:-/tmp}/riva_ckpt_up_${USER:-u}"; rm -rf "$d"; mkdir -p "$d"; cp "$W/$SAVE"/fold*.pt "$d"/
   printf '{"title": "%s", "id": "%s/%s", "licenses": [{"name": "CC0-1.0"}]}' "$DS" "$U" "$DS" > "$d"/dataset-metadata.json
   if kaggle datasets status "$U/$DS" >/dev/null 2>&1; then kaggle datasets version -q -p "$d" -m "$1" || true; else kaggle datasets create -q -p "$d" || true; fi

@@ -19,6 +19,11 @@ from config import WORK, OUT, N_FOLDS, SEED, MATCH_PX, CLASSES, load_annotations
 
 
 def assign_folds(ann):
+    import json, os
+    if os.environ.get("RIVA_FOLD_MAP"):                                     # ép cách chia cố định (vd folds_sklearn161.json = cách chia của Kaggle, sklearn 1.6.1)
+        fm = json.load(open(os.environ["RIVA_FOLD_MAP"])); fold_of = {n: int(fm[n]) for n in ann[ann.split == "train"].image_filename.unique()}
+        fold_of.update({n: -1 for n in ann[ann.split == "val"].image_filename.unique()})
+        return fold_of
     tr = ann[ann.split == "train"].reset_index(drop=True)
     skf = StratifiedGroupKFold(n_splits=N_FOLDS, shuffle=True, random_state=SEED)
     fold_of = {}

@@ -31,6 +31,8 @@ Thử nhỏ:  --backbone tiny --device cpu --views ctx:64:64 nuc:32:32 --folds 0
 Kết quả: <RIVA3_WORK>/<--save>/fold{f}.pt, <RIVA3_OUT>/t62_mslora/<--save>_{history,oof}.csv
 """
 import argparse
+import json
+import os
 import math
 import time
 
@@ -779,6 +781,9 @@ def predict(a, dev):
         print(f"M4: che nhân hàng xóm beta {NBRM[0]}, giãn {NBRM[1]} px (theo checkpoint)")
     nodes = pd.read_csv(WORK / a.nodes)
     nodes = nodes[nodes.split.isin(a.splits) & ((nodes.det_score >= a.min_det) | (nodes.source == "gt_added"))].reset_index(drop=True)
+    if os.environ.get("RIVA_FOLD_MAP") and "fold" in nodes:                  # fold nút train theo đúng cách chia lúc train model (RIVA_FOLD_MAP), không theo nodes.csv
+        fm = json.load(open(os.environ["RIVA_FOLD_MAP"])); nodes["fold"] = [fm.get(n, -1) if sp == "train" else -1 for n, sp in zip(nodes.image_filename, nodes.split)]
+        print(f"RIVA_FOLD_MAP: fold nút train theo {os.environ['RIVA_FOLD_MAP']}", flush=True)
     if a.oof:                                                              # ảnh train: chỉ detection đã ghép GT, dự đoán bằng model fold CHƯA thấy ảnh đó
         if c0.get("trainval"):
             raise SystemExit("--oof không dùng được với model --trainval (fold của ảnh khác nodes.csv)")
