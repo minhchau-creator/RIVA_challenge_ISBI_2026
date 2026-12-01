@@ -247,6 +247,26 @@ class EDLBoost:
         A = self.alpha(X); return A / A.sum(1, keepdims=True)
 
 
+BTW_NB = {"ASCUS": ("LSIL", "INFL"), "ASCH": ("HSIL", "INFL"), "HSIL": ("ASCH", "SCC"), "LSIL": ("ASCUS", "INFL"), "SCC": ("HSIL", "ASCH"), "ENDO": ("NILM", "HSIL"), "INFL": ("NILM", "LSIL"), "NILM": ("INFL", "ENDO")}
+
+
+def btw_apply(Pj, spec):
+    """Điểm 'lưng chừng' (an_between_score) áp lên xác suất chung 9 lớp. spec = 'LỚP:kiểu:w' nối bằng '+', kiểu geo | add | ud.
+    Đổi cột p(c | tế bào) của lớp đó, co giãn giữ trung bình, chuẩn hoá lại 8 lớp; p_tb giữ nguyên."""
+    cell = np.clip(Pj[:, :BG].sum(1), 1e-12, None); P = Pj[:, :BG] / cell[:, None]; Q = P.copy()
+    for sp in spec.split("+"):
+        c, kind, w = sp.split(":"); w = float(w); i = CLASSES.index(c); ia, ib = (CLASSES.index(x) for x in BTW_NB[c]); pc = P[:, i]; mid = np.sqrt(P[:, ia] * P[:, ib])
+        if kind == "geo":
+            sc = np.clip(pc, 1e-12, None) ** (1 - w) * np.clip(mid, 1e-12, None) ** w
+        elif kind == "add":
+            sc = pc + w * mid
+        else:
+            S3 = P[:, [i, ia, ib]]; m = S3.sum(1); q = S3 / np.clip(m[:, None], 1e-12, None); sc = pc + w * m * (-(q * np.log(np.clip(q, 1e-12, 1))).sum(1) / np.log(3))
+        Q[:, i] = sc * pc.mean() / max(sc.mean(), 1e-12)
+    Q /= Q.sum(1, keepdims=True); out = Pj.copy(); out[:, :BG] = Q * cell[:, None]
+    return out
+
+
 def assemble(parts, names):
     return np.concatenate([parts[n] for n in names], 1)
 
@@ -623,6 +643,15 @@ def main(a):
                 write_pred(a, cfg + "_tv", Ke, Pe_tv)
         RES.mkdir(parents=True, exist_ok=True); pd.DataFrame(rows).to_csv(RES / f"results{a.suffix}.csv", index=False, float_format="%.4f")
     pd.set_option("display.width", 200); print("\n" + pd.DataFrame(rows).round(4).to_string(index=False)); print("->", RES / f"results{a.suffix}.csv", flush=True)
+    if a.btw:                                                                 # v9: điểm lưng chừng chấm bằng CV mAP CÓ det (fold_map), không train lại
+        base = a.cfg[0]; b0 = [fold_map(cvd[g], cvP[base][g], cvg[g], a) for g in range(N_FOLDS)]; rows = []
+        for sp in a.btw:
+            d_ = [fold_map(cvd[g], btw_apply(cvP[base][g], sp), cvg[g], a) - b0[g] for g in range(N_FOLDS)]; Pv_ = btw_apply(valP[base], sp); mv = fold_map(dv, Pv_[vm], gv, a)
+            rows.append(dict(btw=sp, cv_delta=np.mean(d_), fold_duong=int((np.array(d_) > 0).sum()), **{f"f{g}": x for g, x in enumerate(d_)}, val_nut=mv))
+            print(f"== btw {sp}: ΔCV so với {base} {np.mean(d_):+.4f} ({rows[-1]['fold_duong']}/{N_FOLDS} fold dương) [{' '.join(f'{x:+.4f}' for x in d_)}] | val nút {mv:.4f}", flush=True)
+            if a.write:
+                write_pred(a, f"{base}_btw_" + sp.replace(":", "").replace("+", "_").replace(".", "p"), Ke, Pv_)
+        print("\n" + pd.DataFrame(rows).sort_values("cv_delta", ascending=False).round(4).to_string(index=False), flush=True)
     if a.bounds:                                                              # R1b: giới hạn tanh cho cấu hình đầu tiên, không train lại
         base = a.cfg[0]; P5v = np.mean([softmax(Bf) for Bf, _ in ev], 0); rows = []
         for c in a.bounds:
@@ -656,6 +685,7 @@ if __name__ == "__main__":
     ap.add_argument("--ctx", choices=["cellpose", "prompt"], default="cellpose", help="nguồn 'nhân của ảnh' cho A2–A4: CellposeSAM (v6) hay mask SAM của các nút (v7)")
     ap.add_argument("--bounds", type=float, nargs="*", default=[], help="R1b: giới hạn tanh ±c cho hiệu chỉnh của cấu hình đầu tiên so với v5, ví dụ 1 2 3; kết hợp --mix --mix_base <cfg>_b1 để chọn c theo lớp bằng CV")
     ap.add_argument("--tv", action="store_true", help="bản nộp: head học thêm trên nút val có nhãn (ghi pred <cfg>_tv<suffix>); KHÔNG còn đánh giá được trên val")
+    ap.add_argument("--btw", nargs="*", default=[], help="v9: chấm điểm lưng chừng bằng CV mAP có det, dạng LỚP:kiểu:w (geo|add|ud), nối nhiều lớp bằng +, ví dụ ASCH:ud:0.5 ASCH:ud:0.5+HSIL:ud:0.5")
     ap.add_argument("--suffix", default="", help="hậu tố tên file pred / results, ví dụ _cw05")
     ap.add_argument("--ctx_save", default="", help="#2: lấy mặt bằng ảnh (R) và số nút lân cận (A[:, 4]) từ tập nút của t76/<ctx_save> (ví dụ ms_bg = RT-DETR) khi dự đoán val/test")
     ap.add_argument("--ctx_base_fold", default="MS_bg_f{f}", help="#2: file pred v5 từng fold trên tập nút ngữ cảnh")
