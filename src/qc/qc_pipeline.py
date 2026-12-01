@@ -1,4 +1,4 @@
-"""QC 2 lớp cho ảnh RIVA (nhanh, CPU, KHÔNG cần nhãn QC) — dùng lại tài nguyên có sẵn: ảnh, mask nhân CellposeSAM, điểm Co-DETR, (tuỳ chọn) xác suất lớp v5/v6.
+"""QC 2 lớp cho ảnh RIVA (nhanh, CPU, KHÔNG cần nhãn QC) — dùng lại tài nguyên có sẵn: ảnh, mask nhân CellposeSAM, YOLOv26 RIVA (checkpoints/yolov26_riva_ultrlytics.pt), (tuỳ chọn) xác suất lớp v5/v6.
 
 LỚP 1 · ẢNH SCAN đủ tốt cho model?   (mỗi ảnh; chia lưới ô 128 px, chỉ tính ô có mẫu)
   focus_lap   : median var(Laplacian) trên các ô có mẫu                    -> mờ / lệch tiêu cự
@@ -8,21 +8,21 @@ LỚP 1 · ẢNH SCAN đủ tốt cho model?   (mỗi ảnh; chia lưới ô 128
   noise       : σ nhiễu ước lượng (Immerkær, Laplacian 3×3)
   stain_dist  : khoảng cách Mahalanobis màu nhân (Lab trung bình + OD) tới phân bố tham chiếu -> nhuộm / scanner lạ
 LỚP 2 · MẪU đủ chất lượng?   (mỗi ảnh + gộp theo slide)
-  n_nuc, n_det    : số nhân CellposeSAM / số tế bào Co-DETR             -> ít tế bào
+  n_nuc, n_det    : số nhân CellposeSAM / số tế bào YOLO             -> ít tế bào
   tissue_frac     : tỉ lệ diện tích có mẫu                               -> ảnh trống
   small_frac      : tỉ lệ nhân nhỏ (≈ bạch cầu / viêm)                    -> che bởi viêm
   crowd_frac      : tỉ lệ nhân có ≥ 6 nhân lân cận trong 40 px            -> chồng lấp / mẫu dày
   blood_frac      : tỉ lệ vùng mẫu màu đỏ-cam (hồng cầu)                  -> che bởi máu
   obscured        : tỉ lệ vùng mẫu bị che ≈ blood + vùng cụm nhân nhỏ     -> luật TBS "che > 75% -> không đạt"
-  n_abn           : số tế bào bất thường (nhãn GT train/val; + p(bất thường) ≥ 0.5 nếu có --pred) -> luật TBS "có bất thường -> luôn đạt"
+  n_abn           : số tế bào bất thường (nhãn GT train/val; test/final: hộp YOLO lớp bất thường conf ≥ 0.4; + --pred v5/v6 nếu có) -> luật TBS "có bất thường -> luôn đạt"
                     (chỉ cứu cờ MẪU; ảnh scan hỏng vẫn hỏng)
 NGƯỠNG: không có nhãn bác sĩ -> lấy từ phân bố ảnh tham chiếu (train + val, coi là đạt): xấu hơn phân vị 1% / 99% (nới 25%) theo chiều xấu = cờ;
         cộng ngưỡng tuyệt đối cho lớp mẫu (ít nhân < --min_nuc, che > 0.75). Khi có nhãn bác sĩ: thay bằng XGBoost / logistic trên cùng bảng đặc trưng.
 KIỂM CHỨNG nhanh (không nhãn):
   --synth N : làm hỏng N ảnh val (mờ, tối/sáng, nhiễu, lệch màu, che trắng) -> tỉ lệ bắt được từng kiểu hỏng + tỉ lệ báo nhầm trên ảnh sạch
-  --eval    : ảnh val — recall điểm Co-DETR trên GT (≤ 30 px) giữa ảnh ĐẠT / CỜ + tương quan Spearman đặc trưng ↔ recall (giá trị QC cho model)
+  --eval    : ảnh val — recall điểm YOLO trên GT (≤ 30 px) giữa ảnh ĐẠT / CỜ + tương quan Spearman đặc trưng ↔ recall (giá trị QC cho model)
 Ra: <RIVA3_OUT>/qc/qc_image.csv, qc_slide.csv, qc_ref.json, qc_synth.csv, qc_eval.txt, qc_worst.png
-Chạy: python -u src/qc/qc_pipeline.py --splits train val test final --synth 40 --eval [--det cells_codetr.csv] [--pred pred_X.csv]
+Chạy: python -u src/qc/qc_pipeline.py --splits train val test final --synth 40 --eval [--yolo <ckpt>] [--pred pred_X.csv]
 """
 import argparse
 import json
@@ -158,6 +158,29 @@ def stain_dist(D, st):
     X = D[st["cols"]].to_numpy(float) - np.array(st["mu"]); return np.sqrt(np.einsum("ij,jk,ik->i", X, np.array(st["icov"]), X))
 
 
+def run_yolo(ckpt, names, imgsz, cache):
+    """YOLO (ultralytics) trên mọi ảnh -> tâm hộp + conf + lớp; lưu cache csv (chạy lại thì đọc cache)."""
+    if cache.exists():
+        d = pd.read_csv(cache)
+        if d.image_filename.nunique() >= 0.95 * len(names):        # (ảnh không có hộp nào không xuất hiện trong csv)
+            print(f"[qc] YOLO: đọc cache {cache.name}", flush=True); return d
+    from ultralytics import YOLO
+    import torch
+    m = YOLO(ckpt); sz = imgsz or int(m.ckpt.get("train_args", {}).get("imgsz", 640)); dev = 0 if torch.cuda.is_available() else "cpu"
+    print(f"[qc] YOLO {Path(ckpt).name}: lớp {m.names}, imgsz {sz}, thiết bị {dev}, {len(names)} ảnh", flush=True)
+    rows = []
+    for i in range(0, len(names), 16):
+        batch = names[i:i + 16]
+        for n, r in zip(batch, m.predict([np.ascontiguousarray(load_image(n)[..., ::-1]) for n in batch], imgsz=sz, conf=0.05, iou=0.5, max_det=500, device=dev, half=dev != "cpu", verbose=False)):
+            b = r.boxes; xy = b.xywh[:, :2].cpu().numpy()
+            for (x, y), c, k in zip(xy, b.conf.cpu().numpy(), b.cls.cpu().numpy().astype(int)):
+                rows.append((n, float(x), float(y), float(c), m.names[k]))
+        if (i // 16) % 10 == 0:
+            print(f"   YOLO {min(i + 16, len(names))}/{len(names)}", flush=True)
+    d = pd.DataFrame(rows, columns=["image_filename", "x", "y", "det_score", "cls_name"]); d.to_csv(cache, index=False, float_format="%.3f")
+    print(f"   -> {cache}", flush=True); return d
+
+
 def run_features(items, workers):
     with Pool(workers) as p:
         out = []
@@ -202,8 +225,12 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--splits", nargs="+", default=["train", "val", "test", "final"])
     ap.add_argument("--ref_splits", nargs="+", default=["train", "val"], help="ảnh tham chiếu (coi là đạt) để đặt ngưỡng")
-    ap.add_argument("--det", default="cells_codetr.csv", help="csv điểm detector trong WORK (image_filename,x,y,det_score); bỏ qua nếu không có")
-    ap.add_argument("--det_thr", type=float, default=0.3)
+    ap.add_argument("--yolo", default=str(Path(__file__).resolve().parents[3] / "datn/checkpoints/yolov26_riva_ultrlytics.pt"),
+                    help="checkpoint YOLO (ultralytics, 8 lớp, chỉ RIVA) -> điểm tế bào n_det + lớp dự đoán cho luật TBS; '' = bỏ")
+    ap.add_argument("--det", default="", help="(thay cho --yolo) csv điểm có sẵn image_filename,x,y,det_score")
+    ap.add_argument("--det_thr", type=float, default=0.25)
+    ap.add_argument("--abn_thr", type=float, default=0.4, help="YOLO: hộp lớp bất thường có conf ≥ ngưỡng này -> ảnh có tế bào bất thường")
+    ap.add_argument("--imgsz", type=int, default=0, help="cỡ ảnh suy luận YOLO (0 = theo lúc train)")
     ap.add_argument("--pred", default="", help="pred_*.csv trong WORK/stage4 (logit_0..7) -> luật TBS 'có bất thường -> đạt'")
     ap.add_argument("--min_nuc", type=int, default=15, help="ít hơn số nhân này / ảnh 1024² -> ít tế bào (1 trường nhìn, KHÔNG phải ngưỡng 5.000 của cả slide)")
     ap.add_argument("--min_tissue", type=float, default=0.05, help="tỉ lệ diện tích có mẫu tối thiểu")
@@ -215,13 +242,18 @@ def main():
     a = ap.parse_args()
     od_ = OUT / "qc"; od_.mkdir(parents=True, exist_ok=True)
 
-    det = {}
-    fd = Path(a.det) if Path(a.det).is_absolute() else WORK / a.det
-    if fd.exists():
-        dd = pd.read_csv(fd); dd = dd[dd.det_score >= a.det_thr]; det = {n: g[["x", "y"]].to_numpy() for n, g in dd.groupby("image_filename")}
-        print(f"[qc] detector: {fd.name}, {len(det)} ảnh", flush=True)
+    det, yabn = {}, {}
+    if a.det:
+        fd = Path(a.det) if Path(a.det).is_absolute() else WORK / a.det
+        dd = pd.read_csv(fd)
+    elif a.yolo and Path(a.yolo).exists():
+        dd = run_yolo(a.yolo, [n for s in a.splits for n in images_of(s)], a.imgsz, od_ / f"det_{Path(a.yolo).stem}.csv")
+        ab = dd[dd.cls_name.isin([CLASSES[i] for i in ABN]) & (dd.det_score >= a.abn_thr)]; yabn = ab.groupby("image_filename").size().to_dict()
     else:
-        print(f"[qc] (không có {fd} -> bỏ n_det)", flush=True)
+        dd = None; print(f"[qc] (không có detector: --yolo {a.yolo!r} không tồn tại -> bỏ n_det)", flush=True)
+    if dd is not None:
+        dd = dd[dd.det_score >= a.det_thr]; det = {n: g[["x", "y"]].to_numpy() for n, g in dd.groupby("image_filename")}
+        print(f"[qc] detector: {len(dd)} điểm (conf ≥ {a.det_thr}) trên {len(det)} ảnh", flush=True)
 
     items = [(n, s, None, det.get(n)) for s in a.splits for n in images_of(s)]
     print(f"[qc] {len(items)} ảnh ({', '.join(a.splits)}) — lượt 1: đặc trưng", flush=True)
@@ -247,6 +279,9 @@ def main():
     if not a.no_abn_gt:                                                     # train/val: tế bào bất thường theo nhãn GT
         A = load_annotations(); na = A[A["class"].isin(ABN)].groupby("image_filename").size()
         D["n_abn"] = D.image_filename.map(na).fillna(0).astype(int)
+    if yabn:                                                                # test/final: tế bào bất thường theo lớp YOLO
+        D["n_abn_yolo"] = D.image_filename.map(yabn).fillna(0).astype(int)
+        D["n_abn"] = np.where(D.split.isin(["train", "val"]) & (not a.no_abn_gt), D.n_abn, D.n_abn_yolo)
     if a.pred:
         P = pd.read_csv(WORK / "stage4" / f"{a.pred}.csv"); L = P[[f"logit_{c}" for c in range(len(CLASSES))]].to_numpy()
         Pr = np.exp(L - L.max(1, keepdims=True)); Pr /= Pr.sum(1, keepdims=True); P["p_abn"] = Pr[:, ABN].sum(1)
@@ -331,7 +366,7 @@ def eval_value(D, det, od_):
         print("[qc] --eval: không có ảnh val có cả GT và điểm detector", flush=True); return
     lines.append(f"ảnh val có GT + điểm detector: {len(V)}")
     for k, g in V.groupby("qc"):
-        lines.append(f"   {k:14s}: {len(g):4d} ảnh, recall Co-DETR trung bình {g.recall.mean():.3f}")
+        lines.append(f"   {k:14s}: {len(g):4d} ảnh, recall YOLO trung bình {g.recall.mean():.3f}")
     for c in list(SCAN) + list(SPEC) + ["obscured", "n_det"]:
         if c in V and V[c].notna().sum() > 10:
             lines.append(f"   Spearman({c:11s}, recall) = {V[c].corr(V.recall, method='spearman'):+.3f}")
