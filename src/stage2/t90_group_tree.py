@@ -234,7 +234,7 @@ class EDLBoost:
             g = dA * e; h = (polygamma(2, S) - Y * polygamma(2, A)) * e * e + dA * e        # ∂L/∂f_c, ∂²L/∂f_c² (chéo)
             return (w * g).reshape(np.shape(pred)), (w * np.maximum(np.abs(h), 1e-4)).reshape(np.shape(pred))
         prm = dict(num_class=K, max_depth=a.depth, eta=a.lr, subsample=0.8, colsample_bytree=0.5, reg_lambda=1.0, min_child_weight=a.leaf / 4, tree_method="hist",
-                   seed=SEED, nthread=8, disable_default_eval_metric=1, base_score=0.0)
+                   seed=SEED + getattr(a, "seed_i", 0), nthread=8, disable_default_eval_metric=1, base_score=0.0)
         self.bst = xgb.train(prm, xgb.DMatrix(X), num_boost_round=a.iters, obj=obj); self.classes_ = np.arange(K)
         return self
 
@@ -341,7 +341,7 @@ def model(a, n_cls):
         return EDLBoost(a, n_cls)
     if a.engine == "xgb":
         from xgboost import XGBClassifier
-        return XGBClassifier(n_estimators=a.iters, max_depth=a.depth, learning_rate=a.lr, subsample=0.8, colsample_bytree=0.5, reg_lambda=1.0, min_child_weight=a.leaf / 4, tree_method="hist", random_state=SEED, n_jobs=8,
+        return XGBClassifier(n_estimators=a.iters, max_depth=a.depth, learning_rate=a.lr, subsample=0.8, colsample_bytree=0.5, reg_lambda=1.0, min_child_weight=a.leaf / 4, tree_method="hist", random_state=SEED + getattr(a, "seed_i", 0), n_jobs=8,
                              objective="binary:logistic" if n_cls == 2 else "multi:softprob")
     if a.engine in ("rf", "et", "lr", "mlp"):                                     # so sánh thuật toán cho head (cùng đặc trưng, cùng OOF / CV); cần điền NaN
         from sklearn.pipeline import make_pipeline
@@ -350,28 +350,30 @@ def model(a, n_cls):
         imp = SimpleImputer(strategy="median")
         if a.engine == "rf":
             from sklearn.ensemble import RandomForestClassifier
-            return make_pipeline(imp, RandomForestClassifier(n_estimators=500, min_samples_leaf=a.leaf // 2, max_features="sqrt", n_jobs=8, random_state=SEED))
+            return make_pipeline(imp, RandomForestClassifier(n_estimators=500, min_samples_leaf=a.leaf // 2, max_features="sqrt", n_jobs=8, random_state=SEED + getattr(a, "seed_i", 0)))
         if a.engine == "et":
             from sklearn.ensemble import ExtraTreesClassifier
-            return make_pipeline(imp, ExtraTreesClassifier(n_estimators=500, min_samples_leaf=a.leaf // 2, max_features="sqrt", n_jobs=8, random_state=SEED))
+            return make_pipeline(imp, ExtraTreesClassifier(n_estimators=500, min_samples_leaf=a.leaf // 2, max_features="sqrt", n_jobs=8, random_state=SEED + getattr(a, "seed_i", 0)))
         if a.engine == "lr":
             from sklearn.linear_model import LogisticRegression
             return make_pipeline(imp, StandardScaler(), LogisticRegression(C=0.05, max_iter=3000))
         from sklearn.neural_network import MLPClassifier
-        return make_pipeline(imp, StandardScaler(), MLPClassifier(hidden_layer_sizes=(128,), alpha=1e-2, early_stopping=True, max_iter=300, random_state=SEED))
+        return make_pipeline(imp, StandardScaler(), MLPClassifier(hidden_layer_sizes=(128,), alpha=1e-2, early_stopping=True, max_iter=300, random_state=SEED + getattr(a, "seed_i", 0)))
     if a.engine == "tabpfn":                                                    # TabPFN v2: transformer tiền huấn luyện trên dữ liệu bảng TỔNG HỢP (không dữ liệu thật), học trong ngữ cảnh
         import torch
         from tabpfn import TabPFNClassifier
-        return TabPFNClassifier(n_estimators=a.tabpfn_n, device="cuda" if torch.cuda.is_available() else "cpu", ignore_pretraining_limits=True, random_state=SEED)
+        return TabPFNClassifier(n_estimators=a.tabpfn_n, device="cuda" if torch.cuda.is_available() else "cpu", ignore_pretraining_limits=True, random_state=SEED + getattr(a, "seed_i", 0))
     if a.engine == "lgbm":
         from lightgbm import LGBMClassifier
         return LGBMClassifier(n_estimators=a.iters, max_depth=a.depth, num_leaves=2 ** a.depth, learning_rate=a.lr, subsample=0.8, subsample_freq=1, colsample_bytree=0.5,
-                              reg_lambda=1.0, min_child_samples=a.leaf, random_state=SEED, n_jobs=8, verbose=-1)
-    return HGB(max_depth=a.depth, learning_rate=a.lr, max_iter=a.iters, l2_regularization=1.0, min_samples_leaf=a.leaf, early_stopping=False, random_state=SEED)
+                              reg_lambda=1.0, min_child_samples=a.leaf, random_state=SEED + getattr(a, "seed_i", 0), n_jobs=8, verbose=-1)
+    return HGB(max_depth=a.depth, learning_rate=a.lr, max_iter=a.iters, l2_regularization=1.0, min_samples_leaf=a.leaf, early_stopping=False, random_state=SEED + getattr(a, "seed_i", 0))
 
 
 def fit(a, X, y, classes):
     """Học cây trên nhãn đã đánh lại 0..k-1; trả hàm dự đoán (N, k) theo đúng thứ tự classes."""
+    if getattr(a, "bag", 1.0) < 1:                                            # seed bagging: mỗi seed học trên một phần hàng ngẫu nhiên (HGB gần như tất định nếu không có)
+        keep = np.sort(np.random.default_rng(SEED + 1000 + a.seed_i).choice(len(y), int(round(a.bag * len(y))), replace=False)); X, y = X[keep], y[keep]
     yy = np.searchsorted(classes, y); present = np.unique(yy); yy = np.searchsorted(present, yy); w = None   # lớp vắng trong fold (ASCH ít) -> bỏ, xác suất 0
     if a.cw_pow:
         c = np.bincount(yy).astype(float); w = ((c.sum() / np.maximum(c, 1)) ** a.cw_pow)[yy]; w = w / w.mean()
@@ -766,6 +768,7 @@ if __name__ == "__main__":
     ap.add_argument("--ctx", choices=["cellpose", "prompt"], default="cellpose", help="nguồn 'nhân của ảnh' cho A2–A4: CellposeSAM (v6) hay mask SAM của các nút (v7)")
     ap.add_argument("--bounds", type=float, nargs="*", default=[], help="R1b: giới hạn tanh ±c cho hiệu chỉnh của cấu hình đầu tiên so với v5, ví dụ 1 2 3; kết hợp --mix --mix_base <cfg>_b1 để chọn c theo lớp bằng CV")
     ap.add_argument("--tv", action="store_true", help="bản nộp: head học thêm trên nút val có nhãn (ghi pred <cfg>_tv<suffix>); KHÔNG còn đánh giá được trên val")
+    ap.add_argument("--seed_i", type=int, default=0, help="chỉ số seed (cộng vào SEED của engine + chọn hàng khi --bag < 1)"); ap.add_argument("--bag", type=float, default=1.0, help="tỉ lệ hàng mỗi model học (seed bagging), ví dụ 0.9")
     ap.add_argument("--refine", nargs="*", default=[], help="v9: hiệu chỉnh theo từng ảnh, em:λ (EM prior adaptation, λ = hệ số co) hoặc dart:N (module DART, N ảnh giả Dirichlet), ví dụ em:0.5 em:1 dart:0 dart:2000")
     ap.add_argument("--btw", nargs="*", default=[], help="v9: chấm điểm lưng chừng bằng CV mAP có det, dạng LỚP:kiểu:w (geo|add|ud), nối nhiều lớp bằng +, ví dụ ASCH:ud:0.5 ASCH:ud:0.5+HSIL:ud:0.5")
     ap.add_argument("--suffix", default="", help="hậu tố tên file pred / results, ví dụ _cw05")
