@@ -267,6 +267,71 @@ def btw_apply(Pj, spec):
     return out
 
 
+def _cond(Pj):
+    cell = np.clip(Pj[:, :BG].sum(1), 1e-12, None); return Pj[:, :BG] / cell[:, None], cell
+
+
+def _rebuild(Pj, Q, cell):
+    out = Pj.copy(); out[:, :BG] = Q / Q.sum(1, keepdims=True) * cell[:, None]; return out
+
+
+def _groups(names):
+    return pd.Series(np.arange(len(names))).groupby(np.asarray(names)).indices
+
+
+def em_refine(Pj, names, pi0, lam, iters=30):
+    """v9 refine bước 0: EM prior adaptation theo TỪNG ẢNH (Saerens 2002). Ước lượng tỉ lệ lớp π_ảnh từ p (trọng số p_tb),
+    rồi p'(c|x) ∝ p(c|x)·(π_ảnh(c)/π0(c))^λ  (λ = hệ số co: 0 = không chỉnh, 1 = EM đầy đủ)."""
+    P, cell = _cond(Pj); Q = P.copy()
+    for idx in _groups(names).values():
+        w = cell[idx]; pi = pi0.copy()
+        for _ in range(iters):
+            q = P[idx] * (pi / pi0); q /= q.sum(1, keepdims=True); pi = np.clip((w[:, None] * q).sum(0) / max(w.sum(), 1e-9), 1e-6, None); pi /= pi.sum()
+        Q[idx] = P[idx] * (pi / pi0) ** lam
+    return _rebuild(Pj, Q, cell)
+
+
+class DartRefiner:
+    """v9 refine bước 1 (kiểu DART, NeurIPS 2024): module nhỏ g(s_ảnh) -> độ lệch logit b (8) cộng cho MỌI nút của ảnh.
+    s_ảnh = log trung bình p(c|tb) (trọng số p_tb) + log số nút. g tuyến tính (chuẩn hoá s), học bằng CE trên nút có nhãn (L-BFGS, L2).
+    Tăng cường DART: thêm 'ảnh giả' rút nút có nhãn theo tỉ lệ lớp ~ Dirichlet(0.5) để module thấy đủ kiểu dịch chuyển nhãn."""
+
+    def __init__(self, n_aug=0, l2=1e-2, seed=0):
+        self.n_aug, self.l2, self.seed = n_aug, l2, seed
+
+    @staticmethod
+    def _summ(P, w):
+        m = (w[:, None] * P).sum(0) / max(w.sum(), 1e-9); return np.r_[np.log(np.clip(m, 1e-6, 1)), np.log(len(P))]
+
+    def fit(self, Pj, y, names):
+        from scipy.optimize import minimize
+        P, cell = _cond(Pj); rng = np.random.default_rng(self.seed); S, Lg, Yl, Ki = [], [], [], []
+        for idx in _groups(names).values():
+            lab = idx[y[idx] < BG]
+            if len(lab):
+                S.append(self._summ(P[idx], cell[idx])); Lg.append(np.log(np.clip(P[lab], 1e-9, 1))); Yl.append(y[lab]); Ki.append(np.full(len(lab), len(S) - 1))
+        pool = {c: np.flatnonzero(y == c) for c in range(BG)}; avail = [c for c in range(BG) if len(pool[c])]
+        for _ in range(self.n_aug):
+            pi = rng.dirichlet(np.full(len(avail), 0.5)); n = int(rng.integers(20, 120)); cs = rng.choice(avail, n, p=pi)
+            nodes = np.array([rng.choice(pool[c]) for c in cs]); S.append(self._summ(P[nodes], cell[nodes])); Lg.append(np.log(np.clip(P[nodes], 1e-9, 1))); Yl.append(y[nodes]); Ki.append(np.full(n, len(S) - 1))
+        S = np.array(S); self.mu, self.sd = S.mean(0), S.std(0) + 1e-6; Z = (S - self.mu) / self.sd; Lg = np.concatenate(Lg); Yl = np.concatenate(Yl); Ki = np.concatenate(Ki)
+        Y1 = np.eye(BG)[Yl]; d = Z.shape[1]; n = len(Yl)
+
+        def f(th):
+            W, c = th[:BG * d].reshape(BG, d), th[BG * d:]; Zs = Lg + (Z @ W.T + c)[Ki]; Zs -= Zs.max(1, keepdims=True); E = np.exp(Zs); Q = E / E.sum(1, keepdims=True)
+            loss = -(Y1 * np.log(np.clip(Q, 1e-12, 1))).sum() / n + self.l2 * (W ** 2).sum(); G = (Q - Y1) / n
+            Gk = np.zeros((len(Z), BG)); np.add.at(Gk, Ki, G)
+            return loss, np.r_[(Gk.T @ Z + 2 * self.l2 * W).ravel(), Gk.sum(0)]
+        self.th = minimize(f, np.zeros(BG * d + BG), jac=True, method="L-BFGS-B", options=dict(maxiter=300)).x; self.d = d
+        return self
+
+    def __call__(self, Pj, names):
+        P, cell = _cond(Pj); W, c = self.th[:BG * self.d].reshape(BG, self.d), self.th[BG * self.d:]; Q = P.copy()
+        for idx in _groups(names).values():
+            b = ((self._summ(P[idx], cell[idx]) - self.mu) / self.sd) @ W.T + c; Q[idx] = P[idx] * np.exp(b - b.max())
+        return _rebuild(Pj, Q, cell)
+
+
 def assemble(parts, names):
     return np.concatenate([parts[n] for n in names], 1)
 
@@ -643,6 +708,22 @@ def main(a):
                 write_pred(a, cfg + "_tv", Ke, Pe_tv)
         RES.mkdir(parents=True, exist_ok=True); pd.DataFrame(rows).to_csv(RES / f"results{a.suffix}.csv", index=False, float_format="%.4f")
     pd.set_option("display.width", 200); print("\n" + pd.DataFrame(rows).round(4).to_string(index=False)); print("->", RES / f"results{a.suffix}.csv", flush=True)
+    if a.refine:                                                              # v9: hiệu chỉnh theo dịch chuyển nhãn TỪNG ẢNH (EM / DART), chấm bằng CV mAP có det
+        base = a.cfg[0]; b0 = [fold_map(cvd[g], cvP[base][g], cvg[g], a) for g in range(N_FOLDS)]; rows = []
+        O = np.zeros((nt, BG + 1)); [O.__setitem__(np.flatnonzero(fold == g), cvP[base][g]) for g in range(N_FOLDS)]
+        nm_t, nm_e = Kt.image_filename.to_numpy(), Ke.image_filename.to_numpy(); pi0 = np.bincount(Yt[Yt < BG], minlength=BG) / max((Yt < BG).sum(), 1)
+        for sp in a.refine:
+            kind, val = sp.split(":"); val = float(val); d_ = []
+            for g in range(N_FOLDS):
+                h = np.flatnonzero(fold == g); tr = np.flatnonzero(fold != g)
+                R_ = em_refine(cvP[base][g], nm_t[h], pi0, val) if kind == "em" else DartRefiner(int(val), seed=SEED).fit(O[tr], Yt[tr], nm_t[tr])(cvP[base][g], nm_t[h])
+                d_.append(fold_map(cvd[g], R_, cvg[g], a) - b0[g])
+            Pv_ = em_refine(valP[base], nm_e, pi0, val) if kind == "em" else DartRefiner(int(val), seed=SEED).fit(O, Yt, nm_t)(valP[base], nm_e); mv = fold_map(dv, Pv_[vm], gv, a)
+            rows.append(dict(refine=sp, cv_delta=np.mean(d_), fold_duong=int((np.array(d_) > 0).sum()), **{f"f{g}": x for g, x in enumerate(d_)}, val_nut=mv))
+            print(f"== refine {sp}: ΔCV so với {base} {np.mean(d_):+.4f} ({rows[-1]['fold_duong']}/{N_FOLDS} fold dương) [{' '.join(f'{x:+.4f}' for x in d_)}] | val nút {mv:.4f} ({time.time() - t0:.0f}s)", flush=True)
+            if a.write:
+                write_pred(a, f"{base}_ref_" + sp.replace(":", "").replace(".", "p"), Ke, Pv_)
+        print("\n" + pd.DataFrame(rows).sort_values("cv_delta", ascending=False).round(4).to_string(index=False), flush=True)
     if a.btw:                                                                 # v9: điểm lưng chừng chấm bằng CV mAP CÓ det (fold_map), không train lại
         base = a.cfg[0]; b0 = [fold_map(cvd[g], cvP[base][g], cvg[g], a) for g in range(N_FOLDS)]; rows = []
         for sp in a.btw:
@@ -685,6 +766,7 @@ if __name__ == "__main__":
     ap.add_argument("--ctx", choices=["cellpose", "prompt"], default="cellpose", help="nguồn 'nhân của ảnh' cho A2–A4: CellposeSAM (v6) hay mask SAM của các nút (v7)")
     ap.add_argument("--bounds", type=float, nargs="*", default=[], help="R1b: giới hạn tanh ±c cho hiệu chỉnh của cấu hình đầu tiên so với v5, ví dụ 1 2 3; kết hợp --mix --mix_base <cfg>_b1 để chọn c theo lớp bằng CV")
     ap.add_argument("--tv", action="store_true", help="bản nộp: head học thêm trên nút val có nhãn (ghi pred <cfg>_tv<suffix>); KHÔNG còn đánh giá được trên val")
+    ap.add_argument("--refine", nargs="*", default=[], help="v9: hiệu chỉnh theo từng ảnh, em:λ (EM prior adaptation, λ = hệ số co) hoặc dart:N (module DART, N ảnh giả Dirichlet), ví dụ em:0.5 em:1 dart:0 dart:2000")
     ap.add_argument("--btw", nargs="*", default=[], help="v9: chấm điểm lưng chừng bằng CV mAP có det, dạng LỚP:kiểu:w (geo|add|ud), nối nhiều lớp bằng +, ví dụ ASCH:ud:0.5 ASCH:ud:0.5+HSIL:ud:0.5")
     ap.add_argument("--suffix", default="", help="hậu tố tên file pred / results, ví dụ _cw05")
     ap.add_argument("--ctx_save", default="", help="#2: lấy mặt bằng ảnh (R) và số nút lân cận (A[:, 4]) từ tập nút của t76/<ctx_save> (ví dụ ms_bg = RT-DETR) khi dự đoán val/test")
