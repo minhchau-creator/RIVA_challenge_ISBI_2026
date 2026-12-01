@@ -21,7 +21,7 @@ from config import WORK, CLASSES   # noqa: E402
 K = len(CLASSES)
 TRIADS = [("ASCUS", "LSIL", "INFL"), ("ASCH", "HSIL", "INFL"), ("NILM", "INFL", "ASCUS"), ("HSIL", "SCC", "ASCH")]
 COL = ["#2a6fdb", "#e0782f", "#1f9e6e"]            # màu theo lớp THẬT (đỉnh 0,1,2)
-OUTD = WORK.parent / "outputs" / "prob_triangle" if (WORK.parent / "outputs").exists() else Path("outputs/prob_triangle")
+OUTD = Path(__file__).resolve().parents[2] / "outputs" / "prob_triangle"   # <repo>/outputs/prob_triangle
 VERT = np.array([[0.5, np.sqrt(3) / 2], [0.0, 0.0], [1.0, 0.0]])   # đỉnh trên, trái dưới, phải dưới
 
 
