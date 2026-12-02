@@ -3,6 +3,7 @@ Lý do (an_supcon_gap 2026-12-02): SupCon các fold dừng ở bước rất kh�
 head chỉ dùng logit v5 (flat_v5) tụt −.019 CV với SupCon (gốc −.005) -> head học trên OOF trộn 5 thang tự tin rồi đọc sai ở fold khác.
 Cách: mỗi model fold f có T_f (logit lớp) và Tp_f (logit p_tb):
   ent : KHÔNG NHÃN — cả 5 model dự đoán CÙNG nút val/test -> chọn T_f để entropy TB của mọi model = trung vị 5 model (không rò rỉ).
+  nllg: MỘT T, Tp chung fit NLL trên toàn bộ OOF train (không theo fold).
   nll : T_f tối thiểu NLL trên nút OOF CÓ NHÃN của fold f (rò rỉ nhẹ 1 tham số / fold vào CV) — chỉ để tham khảo.
 Áp T_f cho: OOF train của ảnh fold f (pred_<oof>) và pred val/test của model f (pred_<base>_f{f}); pred_<base> = trung bình xác suất 5 fold đã hiệu chỉnh.
 Ghi: stage4/pred_<oof>_<tag>.csv, pred_<base>_<tag>.csv, pred_<base>_<tag>_f{f}.csv  (tag = T<mode>). Sau đó t90 --oof <oof>_<tag> --base <base>_<tag> --base_fold <base>_<tag>_f{f}.
@@ -68,6 +69,11 @@ def main(a):
             L = ev[f][LC].to_numpy(np.float64); z = logit(ev[f].plab.to_numpy())
             T[f] = solve(lambda t: ent(L, t), h0); Tp[f] = solve(lambda t: bent(z, t), hp0)
             print(f"fold {f}: entropy lớp {H[f]:.4f} -> đích {h0:.4f}: T {T[f]:.3f} | entropy p_tb {Hp[f]:.4f} -> {hp0:.4f}: Tp {Tp[f]:.3f}", flush=True)
+    elif a.mode == "nllg":                                                     # MỘT T, Tp chung cho mọi fold, fit trên toàn bộ OOF train (2 tham số toàn cục, như chọn γ)
+        lab = Kt[Kt.Y < NC]; d = O.drop_duplicates("node_id").set_index("node_id")
+        t = nll_T(d.loc[lab.node_id.to_numpy(), LC].to_numpy(np.float64), lab.Y.to_numpy())
+        tp = bnll_T(logit(d.loc[Kt.node_id.to_numpy()].plab.to_numpy()), (Kt.Y.to_numpy() < NC).astype(float))
+        T = {f: t for f in range(N_FOLDS)}; Tp = {f: tp for f in range(N_FOLDS)}; print(f"T chung {t:.3f} | Tp chung {tp:.3f}", flush=True)
     else:
         lab = Kt[Kt.Y < NC]; d = O.drop_duplicates("node_id").set_index("node_id")
         for f in range(N_FOLDS):
@@ -96,5 +102,5 @@ def main(a):
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("--save", required=True); ap.add_argument("--base", required=True); ap.add_argument("--oof", required=True)
-    ap.add_argument("--mode", choices=["ent", "nll"], default="ent")
+    ap.add_argument("--mode", choices=["ent", "nll", "nllg"], default="ent")
     main(ap.parse_args())
