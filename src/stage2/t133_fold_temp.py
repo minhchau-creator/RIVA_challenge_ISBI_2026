@@ -57,7 +57,7 @@ def logit(p):
 
 
 def main(a):
-    st = WORK / "stage4"; K = pd.read_csv(WORK / "t76" / a.save / "keepers.csv"); tag = f"T{a.mode}"
+    st = WORK / "stage4"; K = pd.read_csv(WORK / "t76" / a.save / "keepers.csv"); tag = f"T{a.mode}" + ("p1" if a.tp1 else "")
     Kt = K[K.split == "train"]; Ke = K[K.split != "train"]; fold_img = Kt.drop_duplicates("image_filename").set_index("image_filename").fold
     F = {f: pd.read_csv(st / f"pred_{a.base}_f{f}.csv") for f in range(N_FOLDS)}; O = pd.read_csv(st / f"pred_{a.oof}.csv")
     T, Tp = {}, {}
@@ -81,6 +81,9 @@ def main(a):
             rr = Kt[Kt.fold == f]; z = logit(d.loc[rr.node_id.to_numpy()].plab.to_numpy()); Tp[f] = bnll_T(z, (rr.Y.to_numpy() < NC).astype(float))
             print(f"fold {f}: T {T[f]:.3f} (NLL trên {len(r)} nút có nhãn) | Tp {Tp[f]:.3f}", flush=True)
 
+    if a.tp1:                                                                  # chỉ T cho logit lớp, giữ nguyên p_tb (không đụng cân bằng det / p_tb — thứ CV/val không đo được)
+        Tp = {f: 1.0 for f in range(N_FOLDS)}; print("--tp1: Tp = 1 (p_tb giữ nguyên)", flush=True)
+
     def apply(df, t, tp):
         df = df.copy(); df[LC] = df[LC].to_numpy(np.float64) / t; df["plab"] = 1 / (1 + np.exp(-logit(df.plab.to_numpy()) / tp)); return df
     for f in range(N_FOLDS):
@@ -103,4 +106,5 @@ if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("--save", required=True); ap.add_argument("--base", required=True); ap.add_argument("--oof", required=True)
     ap.add_argument("--mode", choices=["ent", "nll", "nllg"], default="ent")
+    ap.add_argument("--tp1", action="store_true", help="giữ Tp = 1 (chỉ hiệu chỉnh logit lớp); tag thêm 'p1'")
     main(ap.parse_args())
