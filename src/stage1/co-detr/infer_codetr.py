@@ -13,6 +13,10 @@ sys.path.insert(0, ".")
 
 def main(a):
     from mmdet.apis import init_detector, inference_detector
+    try:
+        import projects  # noqa: F401  (Co-DETR: đăng ký CoDETR / co_dino_head khi repo không được pip install)
+    except ImportError:
+        pass
     cfg = a.config
     if a.max_per_img:                                                       # nâng số box / ảnh của nhánh query (Co-DINO test_cfg[0]) để tăng recall điểm tế bào
         from mmcv import Config
