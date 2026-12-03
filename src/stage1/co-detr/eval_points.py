@@ -19,10 +19,14 @@ def main(a):
     gt = pd.read_csv(ANN_DIR / "val.csv"); imgs = set(gt.image_filename); rows = []
     g0 = gt[["image_filename", "x", "y", "width", "height"]].assign(**{"class": 0})
     for nm in a.names:
-        f = WORK / f"raw_{nm}.csv"
-        if not f.exists():
-            print(f"[{nm}] không có {f.name}, bỏ qua", flush=True); continue
-        p = pd.read_csv(f); p = p[p.image_filename.isin(imgs)].reset_index(drop=True)
+        f = WORK / f"raw_{nm}.csv"; fn = WORK / f"nodes_{nm}.csv"
+        if f.exists():
+            p = pd.read_csv(f)
+        elif fn.exists():                                                  # không có raw: lấy điểm từ nodes_<tên>.csv (bỏ GT thêm vào)
+            p = pd.read_csv(fn); p = p[p.get("source", "") != "gt_added"].rename(columns={"det_score": "score"}); print(f"[{nm}] dùng {fn.name}", flush=True)
+        else:
+            print(f"[{nm}] không có raw_{nm}.csv / nodes_{nm}.csv, bỏ qua", flush=True); continue
+        p = p[p.image_filename.isin(imgs)].reset_index(drop=True)
         lab = to_label(p[["x", "y"]].to_numpy(float)); p["x"], p["y"] = lab[:, 0], lab[:, 1]
         top = p.sort_values("score", ascending=False).groupby("image_filename").head(100)
         pr = top[["image_filename", "x", "y"]].assign(width=100.0, height=100.0, conf=top.score.to_numpy(), **{"class": 0})
