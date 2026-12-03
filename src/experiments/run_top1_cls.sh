@@ -22,7 +22,8 @@ for f in 0 1 2 3 4; do
   if [ -f "$W/stage4/pred_${B}_f$f.csv" ]; then echo "== [1] v5 fold $f: đã có"; continue; fi
   echo "== [1] v5 fold $f dự đoán nút top1 (val / test)   $(date +%H:%M)"
   python -u "$SRC/stage2/t62_mslora.py" --save $SV --nodes nodes_top1.csv --predict --pred_name ${B}_f$f --splits val test --folds $f --device $DEV 2>&1 \
-    | grep --line-buffered -a -E "mAP|->|Error|Traceback|it/s|s/it" | tail -n 3 || exit 1
+    | stdbuf -oL tr '\r' '\n' | grep --line-buffered -a -E "mAP|->|Error|Traceback|it/s|s/it|%\|" \
+    | awk '/it\/s|s\/it|%\|/ { if (n++ % 20) next } { print; fflush() }' || exit 1          # tiến độ trực tiếp (1/20 dòng tqdm)
 done
 python -u "$SRC/stage2/t123_avg_folds.py" --name $B || exit 1
 echo "== [2] t76 dump (z val / test; z train chép từ ms_bgC)   $(date +%H:%M)"
