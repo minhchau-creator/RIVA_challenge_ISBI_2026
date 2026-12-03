@@ -10,7 +10,14 @@ FREE=$(nvidia-smi --query-gpu=memory.free --format=csv,noheader,nounits 2>/dev/n
 [ -n "$FREE" ] && [ "$FREE" -ge "$MIN_FREE" ] && DEV=cuda
 echo "== GPU trống ${FREE:-?} MiB -> thiết bị $DEV   $(date +%H:%M)"
 [ -f "$W/nodes_top1.csv" ] || { echo "!! chưa có nodes_top1.csv (chạy run_top1_det.sh trước)"; exit 1; }
-[ -e "$W/$SV" ] || ln -sfn "$(readlink -f "$W/ms_bgC")" "$W/$SV"; ls "$W/$SV"/fold*.pt >/dev/null || { echo "!! không thấy checkpoint v5 trong $W/$SV"; exit 1; }
+[ -L "$W/$SV" ] && [ ! -e "$W/$SV/fold0.pt" ] && rm -f "$W/$SV"                 # symlink hỏng của lần chạy trước
+if [ ! -e "$W/$SV/fold0.pt" ]; then
+  CKD=${CK_DIR:-}; for d in "$W/ms_bgC" "$W/ms_bg" $(dirname $(find -L "$W" "$HOME/riva" -maxdepth 4 -name fold0.pt -path "*ms_bg*" 2>/dev/null | grep -v -i -E "ss|semi|t0|bgu|bgT1" | head -1) 2>/dev/null); do
+    [ -z "$CKD" ] && [ -f "$d/fold0.pt" ] && CKD=$d; done
+  [ -n "$CKD" ] || { echo "!! không tìm thấy checkpoint v5 (fold0.pt … fold4.pt). Đặt CK_DIR=<thư mục chứa fold*.pt>"; exit 1; }
+  ln -sfn "$(readlink -f "$CKD")" "$W/$SV"; echo "== checkpoint v5: $CKD"
+fi
+ls "$W/$SV"/fold{0,1,2,3,4}.pt >/dev/null || { echo "!! thiếu fold*.pt trong $W/$SV"; exit 1; }
 for f in 0 1 2 3 4; do
   if [ -f "$W/stage4/pred_${B}_f$f.csv" ]; then echo "== [1] v5 fold $f: đã có"; continue; fi
   echo "== [1] v5 fold $f dự đoán nút top1 (val / test)   $(date +%H:%M)"
