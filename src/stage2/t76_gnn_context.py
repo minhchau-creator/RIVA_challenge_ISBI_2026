@@ -112,7 +112,17 @@ def dump(a, dev):
     model = MSLoRA(bb, len(views), c0["hier"], c0["obj"], c0.get("obj_mlp", False), c0.get("bg", False)).to(dev).eval()
     with torch.autocast(dev.type, dtype=AMP_DT, enabled=dev.type == "cuda"):
         dim = model.encode([torch.zeros(1, 3, inp, inp).to(dev) for _, _, inp in views]).shape[1]
-    ztr = D / "z_train.npy"
+    ztr = D / "z_train.npy"; skip_tr = False
+    if getattr(a, "reuse_train", ""):                                       # nút train giống hệt bản <reuse_train> (cùng OOF) -> chép z_train, không mã hoá lại
+        Sd = WORK / "t76" / a.reuse_train; Ks = pd.read_csv(Sd / "keepers.csv"); Ks = Ks[Ks.split == "train"]
+        same = len(Ks) == len(tr) and (Ks.node_id.to_numpy() == K.node_id.to_numpy()[tr]).all()
+        if same and (Sd / "z_train.npy").exists():
+            import shutil
+            if not ztr.exists():
+                shutil.copy(Sd / "z_train.npy", ztr)
+            skip_tr = True; print(f"z_train: chép từ {a.reuse_train} ({len(tr)} nút train trùng khớp), chỉ mã hoá nút val / test", flush=True)
+        else:
+            print(f"!! --reuse_train {a.reuse_train}: nút train KHÔNG khớp -> mã hoá lại đầy đủ", flush=True)
     Ztr = open_memmap(ztr, mode="r+" if ztr.exists() else "w+", dtype=np.float16, shape=(len(tr), dim))
     XY, ftr = K[["x", "y"]].to_numpy(), K.fold.to_numpy()
     pos_tr = pd.Series(np.arange(len(tr)), index=tr)
@@ -133,7 +143,8 @@ def dump(a, dev):
         reset_lora(bb, cks[fid]["lora"]); model.load_state_dict(cks[fid]["heads"], strict=False)
         Zev = open_memmap(D / f"z_eval_f{fid}.npy", mode="w+", dtype=np.float16, shape=(len(ev), dim))
         own = tr[ftr[tr] == fid]; print(f"=== dump fold {fid}: {len(own)} nút train (OOF), {len(ev)} nút val / test", flush=True)
-        run(own, Ztr, lambda x: pos_tr[x].to_numpy(), f"fold {fid} train")
+        if not skip_tr:
+            run(own, Ztr, lambda x: pos_tr[x].to_numpy(), f"fold {fid} train")
         pos_ev = pd.Series(np.arange(len(ev)), index=ev)
         run(ev, Zev, lambda x: pos_ev[x].to_numpy(), f"fold {fid} val/test")
         Zev.flush(); Ztr.flush(); mark.touch()
@@ -372,6 +383,7 @@ if __name__ == "__main__":
     du.add_argument("--min_det", type=float, default=0.01); du.add_argument("--merge_px", type=float, default=16.0); du.add_argument("--max_nodes", type=int, default=150)
     du.add_argument("--splits", nargs="+", default=["val", "test"]); du.add_argument("--eval_bs", type=int, default=128)
     du.add_argument("--oof", default="MS_bg_oofall"); du.add_argument("--base", default="MS_bg")
+    du.add_argument("--reuse_train", default="", help="tên save t76 có CÙNG nút train (vd ms_bgC) -> chép z_train.npy, bỏ mã hoá train")
     t.add_argument("--oof", default="MS_bg_oofall"); t.add_argument("--tag", required=True); t.add_argument("--feat", nargs="+", default=["z"], choices=["z", "morph", "none"])
     t.add_argument("--no_graph", action="store_true", help="cắt mọi cạnh: MLP trên đặc trưng nút (mốc so sánh)")
     t.add_argument("--k", type=int, default=30); t.add_argument("--radius", type=float, default=150.0); t.add_argument("--d", type=int, default=192); t.add_argument("--layers", type=int, default=3)
