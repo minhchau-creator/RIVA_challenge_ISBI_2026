@@ -5,6 +5,7 @@
 set -o pipefail
 SRC="$(cd "$(dirname "$0")/.." && pwd)"
 export PYTHONPATH="$SRC:$SRC/stage0:$SRC/stage1:$SRC/stage2:$SRC/stage3${PYTHONPATH:+:$PYTHONPATH}"
+export PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True   # GPU dùng chung: đỡ phân mảnh bộ nhớ
 W=${RIVA3_WORK:?thiếu RIVA3_WORK}; SV=ms_bgT1; B=MS_bgT1; MIN_FREE=${MIN_FREE:-5000}
 FREE=$(nvidia-smi --query-gpu=memory.free --format=csv,noheader,nounits 2>/dev/null | head -1); DEV=cpu
 [ -n "$FREE" ] && [ "$FREE" -ge "$MIN_FREE" ] && DEV=cuda
@@ -27,7 +28,7 @@ for f in 0 1 2 3 4; do
 done
 python -u "$SRC/stage2/t123_avg_folds.py" --name $B || exit 1
 echo "== [2] t76 dump (z val / test; z train chép từ ms_bgC)   $(date +%H:%M)"
-python -u "$SRC/stage2/t76_gnn_context.py" dump --save $SV --oof MS_bg_oofall --base $B --reuse_train ms_bgC --device $DEV 2>&1 \
+python -u "$SRC/stage2/t76_gnn_context.py" dump --save $SV --oof MS_bg_oofall --base $B --reuse_train ms_bgC --eval_bs ${EVAL_BS:-32} --device $DEV 2>&1 \
   | grep --line-buffered -a -E "^train|^eval|z_train|dump fold|^->|!!|Error|Traceback" || exit 1
 echo "== [3] v6 LightGBM 5 seed + t51   $(date +%H:%M)"
 SAVE=$SV BASE=$B OOF=MS_bg_oofall TAG=T1 ENGINES=lgbm bash "$SRC/experiments/exp_seeds.sh"
