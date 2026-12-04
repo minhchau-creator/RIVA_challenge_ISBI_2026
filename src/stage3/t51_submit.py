@@ -130,7 +130,7 @@ def merge_groups(base, px, how="mix"):
 
 
 def make_rows(base, P, k, alpha, box, gamma=0.0, dedup=0.0):
-    top = np.argsort(-P, 1)[:, :k]
+    k = min(int(k), P.shape[1]); top = np.argsort(-P, 1)[:, :k]                 # topk > số lớp = lấy mọi lớp
     n = len(base)
     ii = np.repeat(np.arange(n), k); cc = top.reshape(-1)
     av = np.broadcast_to(np.asarray(alpha, float), (N_CLS,)) if np.ndim(alpha) else np.full(N_CLS, float(alpha))   # α theo lớp (--alpha_cls)
