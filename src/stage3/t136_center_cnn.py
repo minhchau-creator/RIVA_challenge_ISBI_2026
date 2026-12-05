@@ -48,8 +48,32 @@ class Net(nn.Module):
         return self.h(self.f(x))
 
 
+class R18(nn.Module):
+    """ResNet18 ImageNet (conv1..layer3, giữ bản đồ không gian) -> MLP hồi quy (dx, dy). crop 65 -> 256 x 5 x 5."""
+    def __init__(self, c):
+        super().__init__()
+        import torchvision
+        r = torchvision.models.resnet18(weights="IMAGENET1K_V1")
+        self.f = nn.Sequential(r.conv1, r.bn1, r.relu, r.maxpool, r.layer1, r.layer2, r.layer3)
+        with torch.no_grad():
+            n = self.f(torch.zeros(1, 3, c, c)).numel()
+        self.h = nn.Sequential(nn.Flatten(), nn.Linear(n, 256), nn.ReLU(True), nn.Dropout(0.2), nn.Linear(256, 2))
+
+    def forward(self, x):
+        return self.h(self.f(x))
+
+
+ARCH = "small"
+MEAN = {"small": (0.7, 0.7, 0.7), "r18": (0.485, 0.456, 0.406)}; STD = {"small": (0.2, 0.2, 0.2), "r18": (0.229, 0.224, 0.225)}
+
+
+def make_net(a):
+    return R18(a.crop) if a.arch == "r18" else Net(a.crop)
+
+
 def norm(x):
-    return (torch.as_tensor(x, dtype=torch.float32) / 255.0 - 0.7) / 0.2
+    m = torch.tensor(MEAN[ARCH]).view(1, 3, 1, 1); sd = torch.tensor(STD[ARCH]).view(1, 3, 1, 1)
+    return (torch.as_tensor(x, dtype=torch.float32) / 255.0 - m) / sd
 
 
 SYM = [(k, f) for k in range(4) for f in (False, True)]                       # 8 phép đối xứng của hình vuông
@@ -78,7 +102,7 @@ def train(a):
         imgs = dict(zip(names, ex.map(lambda n: load(image_path(n)), names)))
     G = {n: to_geom(g[["x", "y"]].to_numpy(float)) for n, g in gt.groupby("image_filename")}
     print(f"train: {len(names)} ảnh, {len(gt)} GT ({time.time() - t0:.0f}s nạp ảnh)", flush=True)
-    rng = np.random.default_rng(0); torch.manual_seed(0); net = Net(a.crop); opt = torch.optim.AdamW(net.parameters(), lr=a.lr, weight_decay=1e-4)
+    rng = np.random.default_rng(0); torch.manual_seed(0); net = make_net(a); opt = torch.optim.AdamW(net.parameters(), lr=a.lr, weight_decay=1e-4)
     steps = a.epochs * (len(gt) * a.rep // a.bs); sch = torch.optim.lr_scheduler.OneCycleLR(opt, a.lr, total_steps=steps); s = 0
     for ep in range(a.epochs):
         X, T = [], []
@@ -96,6 +120,22 @@ def train(a):
     return net
 
 
+def finetune(net0, a, samples, rng):
+    """samples: list (ảnh, xy nút hình học, g tâm GT hình học). Học thêm trên độ lệch thật của detector (+ rung nhẹ σ 1.5 px), 8 đối xứng."""
+    import copy
+    net = copy.deepcopy(net0); opt = torch.optim.AdamW(net.parameters(), lr=a.ft_lr, weight_decay=1e-4); net.train()
+    for ep in range(a.ft_epochs):
+        X, T = [], []
+        for img, xy, g in samples:
+            xr = np.repeat(xy, a.rep, 0); gr = np.repeat(g, a.rep, 0); p = np.clip(xr + rng.normal(0, 1.5, xr.shape), 0, 1023)
+            c, fr = crops(img, p, a.crop); X.append(c); T.append(gr - p + fr)
+        X = np.concatenate(X); T = np.concatenate(T).astype(np.float32); o = rng.permutation(len(X))
+        for i in range(0, len(o), a.bs):
+            b = o[i:i + a.bs]; x, t = norm(X[b]), torch.as_tensor(T[b]); k, f = SYM[rng.integers(8)]; x, t = apply_sym(x, t, k, f)
+            loss = nn.functional.smooth_l1_loss(net(x), t, beta=1.0); opt.zero_grad(); loss.backward(); opt.step()
+    return net
+
+
 @torch.no_grad()
 def predict(net, a, img, xy):
     net.eval(); tot = np.zeros_like(xy)
@@ -109,9 +149,10 @@ def predict(net, a, img, xy):
 
 
 def main(a):
-    torch.set_num_threads(a.threads); st = WORK / "stage4"; ck = WORK / f"t136_center_cnn_c{a.crop}.pt"
+    global ARCH
+    ARCH = a.arch; torch.set_num_threads(a.threads); st = WORK / "stage4"; ck = WORK / f"t136_center_{a.arch}_c{a.crop}.pt"
     if ck.exists() and not a.retrain:
-        net = Net(a.crop); net.load_state_dict(torch.load(ck)); print(f"dùng lại {ck.name}", flush=True)
+        net = make_net(a); net.load_state_dict(torch.load(ck)); print(f"dùng lại {ck.name}", flush=True)
     else:
         net = train(a); torch.save(net.state_dict(), ck); print(f"-> {ck}", flush=True)
     raw = pd.read_csv(st / f"pred_{a.pred[0]}.csv"); keep = ~raw.source_gt.to_numpy().astype(bool); df = raw[keep].reset_index(drop=True)
@@ -125,11 +166,32 @@ def main(a):
     for w in (1.0, 0.5):
         d1 = np.linalg.norm(T - w * sh[vm][h], axis=1)
         print(f"val nút trúng GT, dời ×{w}: |d| trung vị {np.median(d0):.2f} -> {np.median(d1):.2f} | TB {d0.mean():.2f} -> {d1.mean():.2f} | ≤2.5 px {np.mean(d0 <= 2.5):.1%} -> {np.mean(d1 <= 2.5):.1%}", flush=True)
+    shifts = {"": sh}
+    if a.ft_val:                                                               # fine-tune trên độ lệch thật ở val: 5 fold THEO ẢNH (OOF cho val) + 1 model học cả val (cho test / final)
+        imgs = dv.image_filename.to_numpy(); u = np.unique(imgs); fold_of = dict(zip(u, np.random.default_rng(0).permutation(len(u)) % 5))
+        cache = {n: load(img_file(n, "val")) for n in u}; G = to_geom(gxy[h]); XY = dv[["x", "y"]].to_numpy(float)[h]; Ih = imgs[h]
+        def samp(names):
+            return [(cache[n], XY[Ih == n], G[Ih == n]) for n in names if (Ih == n).any()]
+        sf = np.zeros((len(df), 2)); rng = np.random.default_rng(1); vidx = np.flatnonzero(vm); t1 = time.time()
+        for f in range(5):
+            nf = finetune(net, a, samp([n for n in u if fold_of[n] != f]), rng)
+            for n in [n for n in u if fold_of[n] == f]:
+                ii = vidx[dv.image_filename.to_numpy() == n]; sf[ii] = predict(nf, a, cache[n], df.iloc[ii][["x", "y"]].to_numpy(float))
+            print(f"   fine-tune val fold {f} xong ({time.time() - t1:.0f}s)", flush=True)
+        na = finetune(net, a, samp(u), rng)
+        for (n, s), idx in df[~vm].groupby(["image_filename", "split"]).indices.items():
+            ii = np.flatnonzero(~vm)[idx]; sf[ii] = predict(na, a, load(img_file(n, s)), df.iloc[ii][["x", "y"]].to_numpy(float))
+        for w in (1.0, 0.5):
+            d1 = np.linalg.norm(T - w * sf[vm][h], axis=1)
+            print(f"[fine-tune val, OOF] dời ×{w}: |d| trung vị {np.median(d0):.2f} -> {np.median(d1):.2f} | TB {d0.mean():.2f} -> {d1.mean():.2f} | ≤2.5 px {np.mean(d0 <= 2.5):.1%} -> {np.mean(d1 <= 2.5):.1%}", flush=True)
+        shifts["ft"] = sf
     for p in a.pred:                                                           # cùng tập nút, cùng thứ tự (chỉ khác det / xác suất)
         r = pd.read_csv(st / f"pred_{p}.csv"); assert (r.node_id.to_numpy() == raw.node_id.to_numpy()).all(), p; ridx = np.flatnonzero(keep)
-        for tag, w in (("cnn", 1.0), ("cnn50", 0.5)):
-            o = r.copy(); o.loc[ridx, "x"] = df.x.to_numpy() + w * sh[:, 0]; o.loc[ridx, "y"] = df.y.to_numpy() + w * sh[:, 1]
-            o.to_csv(st / f"pred_{p}_{tag}.csv", index=False, float_format="%.5f"); print(f"-> pred_{p}_{tag}.csv", flush=True)
+        for key, v in shifts.items():
+            for w in (1.0, 0.5):
+                tag = (key or a.tag) + ("" if w == 1 else "50")
+                o = r.copy(); o.loc[ridx, "x"] = df.x.to_numpy() + w * v[:, 0]; o.loc[ridx, "y"] = df.y.to_numpy() + w * v[:, 1]
+                o.to_csv(st / f"pred_{p}_{tag}.csv", index=False, float_format="%.5f"); print(f"-> pred_{p}_{tag}.csv", flush=True)
 
 
 if __name__ == "__main__":
@@ -138,5 +200,7 @@ if __name__ == "__main__":
     ap.add_argument("--crop", type=int, default=49, help="LẺ để tâm crop là một pixel (xoay / lật không lệch 1 px)"); ap.add_argument("--sigma", type=float, default=4.5); ap.add_argument("--rep", type=int, default=4)
     ap.add_argument("--epochs", type=int, default=20); ap.add_argument("--bs", type=int, default=256); ap.add_argument("--lr", type=float, default=2e-3)
     ap.add_argument("--iters", type=int, default=2); ap.add_argument("--max_shift", type=float, default=12.0); ap.add_argument("--threads", type=int, default=16)
-    ap.add_argument("--retrain", action="store_true")
+    ap.add_argument("--retrain", action="store_true"); ap.add_argument("--arch", choices=["small", "r18"], default="small")
+    ap.add_argument("--tag", default="cnn", help="hậu tố file pred cho model học trên train"); ap.add_argument("--ft_val", action="store_true", help="fine-tune thêm trên độ lệch thật của detector ở val (5 fold theo ảnh) -> hậu tố ft / ft50")
+    ap.add_argument("--ft_epochs", type=int, default=8); ap.add_argument("--ft_lr", type=float, default=3e-4)
     main(ap.parse_args())
