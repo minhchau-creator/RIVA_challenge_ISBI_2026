@@ -64,7 +64,7 @@ def draw(ax, C, title):
 
 def main(a):
     gt = pd.read_csv(ANN_DIR / "val.csv")[["image_filename", "x", "y", "class"]]
-    d = OUT / "t137_confusion_top1"; d.mkdir(parents=True, exist_ok=True)
+    d = OUT / a.out; d.mkdir(parents=True, exist_ok=True)
     Cs, Ss, rows, summ = [], [], [], []
     for nm, p in zip(a.names, a.preds):
         C = confusion(p, gt, a.tau); s = stats(C); Cs.append(C); Ss.append(s)
@@ -75,11 +75,11 @@ def main(a):
             rows.append(dict(model=nm, cls=c, n_gt=int(C[k].sum()), precision=s["pr"][k], recall=s["rc"][k], f1=s["f1"][k]))
         print(f"[t137] {nm}: acc {s['acc']:.3f} | macro-F1 {s['mf1']:.3f} | bất thường->lành {s['abn_as_ben']:.1%}", flush=True)
     fig, axs = plt.subplots(1, len(Cs), figsize=(12.5 * len(Cs), 10)); axs = np.atleast_1d(axs)
+    assert len(a.names) == len(a.preds), "--names phải cùng số lượng với --preds"
     for ax, nm, C, s in zip(axs, a.names, Cs, Ss):
         im = draw(ax, C, f"{nm}\nacc {s['acc']:.3f} · macro-F1 {s['mf1']:.3f} · đúng nhóm lành/bất thường {s['grp_acc']:.3f} · bất thường → lành {s['abn_as_ben']:.1%}")
     fig.colorbar(im, ax=axs, fraction=0.015, label="Tỉ lệ theo hàng (trên mọi tế bào GT của lớp)")
-    fig.suptitle("Confusion matrix val RIVA SẠCH — detector top1 (Co-DETR ViT-L, đội jht010312), cùng nút, τ = 1. "
-                 "T134 không đổi xác suất lớp nên bản 0.19864 có confusion = v6", fontsize=13, y=1.02)
+    fig.suptitle(a.title, fontsize=13, y=1.02)
     fig.savefig(d / "confusion.png", dpi=130, bbox_inches="tight"); plt.close(fig)
     if len(Cs) == 2:
         A, B = (C / np.maximum(C.sum(1, keepdims=True), 1) for C in Cs); R = B - A; v = max(np.abs(R).max(), 0.05)
@@ -107,4 +107,6 @@ if __name__ == "__main__":
     ap.add_argument("--preds", nargs="+", default=["MS_bgT1", "MS_bgT1_t90_flat_allR_lgbmT1_mean"])
     ap.add_argument("--names", nargs="+", default=["v5 (UNI2-h + LoRA)", "v6 (LightGBM 5 seed) = bản 0.19864"])
     ap.add_argument("--tau", type=float, default=1.0)
+    ap.add_argument("--out", default="t137_confusion_top1")
+    ap.add_argument("--title", default="Confusion matrix val RIVA SẠCH — detector top1 (Co-DETR ViT-L, đội jht010312), cùng nút, τ = 1. T134 không đổi xác suất lớp nên bản 0.19864 có confusion = v6")
     main(ap.parse_args())
