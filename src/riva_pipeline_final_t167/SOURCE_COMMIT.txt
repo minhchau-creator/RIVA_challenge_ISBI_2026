@@ -1,0 +1,55 @@
+368249a t137: --out / --title options (reuse for Dirichlet confusion)
+ M src/stage1/co-detr/infer_codetr.py
+ M src/stage2/t62_mslora.py
+ M src/stage2/t90_group_tree.py
+ M src/stage3/t134_objectness.py
+?? src/experiments/run_codetr_ft.sh
+?? src/experiments/run_det_kaggle.sh
+?? src/experiments/run_t138.sh
+?? src/experiments/run_t140.sh
+?? src/experiments/run_t152.sh
+?? src/experiments/run_t156.sh
+?? src/experiments/run_t156_branch.sh
+?? src/experiments/run_t156diag.sh
+?? src/experiments/run_t156h.sh
+?? src/experiments/run_t156h_conf.sh
+?? src/experiments/run_t156h_val.sh
+?? src/experiments/run_t156i.sh
+?? src/experiments/run_t158.sh
+?? src/experiments/run_t159.sh
+?? src/experiments/run_t159_slide.sh
+?? src/experiments/run_t161.sh
+?? src/experiments/run_t162.sh
+?? src/experiments/run_t163.sh
+?? src/experiments/run_t165.sh
+?? src/experiments/run_t167.sh
+?? src/experiments/run_t167_full.sh
+?? src/experiments/run_top1_probe.sh
+?? src/experiments/run_top1_retrain.sh
+?? src/experiments/run_v5s.sh
+?? src/experiments/t138_top1_leak_check.py
+?? src/experiments/t140_orcu_head.py
+?? src/experiments/t144_det_compare.py
+?? src/experiments/t147_s1_diag.py
+?? src/experiments/t148_detcls_submit.py
+?? src/experiments/t149_v6_conf.py
+?? src/experiments/t152_ctx_head.py
+?? src/experiments/t153_nuclick_probe.py
+?? src/experiments/t155_nc_check.py
+?? src/experiments/t157_feat_importance.py
+?? src/experiments/t159_diag.py
+?? src/experiments/t159_dkeep.py
+?? src/experiments/t160_fuse.py
+?? src/experiments/t165_checks.py
+?? src/experiments/t166_feature_table.py
+?? src/stage1/co-detr/t139_make_coco_seg.py
+?? src/stage1/co-detr/t152_decode.py
+?? src/stage1/co-detr/t152_dump_queries.py
+?? src/stage2/orcu_loss.py
+?? src/stage2/t156_advisor.py
+?? src/stage2/t158_nuclick_masks.py
+?? src/stage2/t159_codetr_refine.py
+?? src/stage2/t161_e2e_model.py
+?? src/stage2/t167_e2e_train.py
+?? src/stage2/t167_model.py
+?? src/stage3/nuclick_feats.py
