@@ -1,5 +1,5 @@
 #!/bin/bash
-# DETECTOR top1 · bước 2: phân loại CỦA MÌNH trên nút top1 (nodes_top1.csv): v5 5 fold -> t76 dump (chép z_train của ms_bgC) -> v6 LightGBM 5 seed -> t51.
+# DETECTOR top1 · bước 2: chạy v5 (5 fold) trên nút top1 (nodes_top1.csv) -> t123 lấy trung bình -> t76 dump (z của mọi nút).
 # Nút train / OOF giữ nguyên (RT-DETR, MS_bg_oofall) như bản Co-DETR. GPU nếu trống >= MIN_FREE MiB, không thì CPU (chậm: vài giờ).
 #   nohup bash src/experiments/run_top1_cls.sh > ~/riva/logs/top1_cls.log 2>&1 &
 set -o pipefail
@@ -30,12 +30,9 @@ for f in 0 1 2 3 4; do
     | awk '/it\/s|s\/it|%\|/ { if (n++ % 20) next } { print; fflush() }' || exit 1          # tiến độ trực tiếp (1/20 dòng tqdm)
 done
 python -u "$SRC/stage2/t123_avg_folds.py" --name $B || exit 1
-# [2] Xuất đặc trưng z.
-echo "== [2] t76 dump (z val / test; z train chép từ ms_bgC)   $(date +%H:%M)"
-python -u "$SRC/stage2/t76_gnn_context.py" dump --save $SV --oof MS_bg_oofall --base $B --reuse_train ms_bgC --eval_bs ${EVAL_BS:-32} --device $DEV 2>&1 \
+# [2] Xuất đặc trưng z. Có sẵn z_train của một lần chạy trước (ms_bgC) thì chép lại cho nhanh, không thì mã hoá lại từ đầu.
+RT=""; [ -f "$W/t76/ms_bgC/z_train.npy" ] && RT="--reuse_train ms_bgC"
+echo "== [2] t76 dump (z của mọi nút) $RT   $(date +%H:%M)"
+python -u "$SRC/stage2/t76_gnn_context.py" dump --save $SV --oof MS_bg_oofall --base $B $RT --eval_bs ${EVAL_BS:-32} --device $DEV 2>&1 \
   | grep --line-buffered -a -E "^train|^eval|z_train|dump fold|^->|!!|Error|Traceback" || exit 1
-# [3] Train head cây và tạo file nộp.
-echo "== [3] v6 LightGBM 5 seed + t51   $(date +%H:%M)"
-SAVE=$SV BASE=$B OOF=MS_bg_oofall TAG=T1 ENGINES=lgbm bash "$SRC/experiments/exp_seeds.sh"
-echo "file nộp: $RIVA3_OUT/seeds_lgbmT1_mean/results_final.csv"
 echo "=== DONE top1_cls $(date +%H:%M)"

@@ -48,11 +48,11 @@ from config import WORK, OUT, N_FOLDS, SEED, CLASSES, ORD_TARGET, load_annotatio
 from features import MEAN, STD
 from geom import extract_patches, dihedral_tensor
 from t18_match_nodes import assign_folds, slide_of
-from t31_fusion import class_weights
 from t34_e2e_lora import lora_backbone, lora_state, reset_lora, AMP_DT
 
 # CẤU HÌNH CHUNG: số lớp, thư mục, các cặp lớp hay nhầm.
 N_CLS = len(CLASSES)
+PRED_DIR = WORK / "stage4"                       # nơi ghi file dự đoán pred_<tên>.csv
 UPOOL = None
 RAW_DIR = WORK / "raw_imgs"
 RES = OUT / "t62_mslora"
@@ -499,6 +499,14 @@ class SemiTeacher:
         self.stat = dict(n=0, keep=0, cls=torch.zeros(N_CLS, device=self.prior.device)); return s
 
 
+
+# Trọng số lớp: lớp hiếm được coi trọng hơn.
+def class_weights(labels, power, n=N_CLS):
+    cnt = np.bincount(labels, minlength=n).astype(np.float64) + 1
+    w = (cnt / cnt.mean()) ** (-power)
+    return torch.tensor(w / w.mean(), dtype=torch.float32)
+
+
 # KHỐI MÔ HÌNH
 # ---------------- mô hình ----------------
 # Mô hình v5: UNI2-h + LoRA cho đặc trưng z, sau đó một lớp phân loại 9 lớp.
@@ -919,7 +927,6 @@ def train(a, dev):
 # KHỐI DỰ ĐOÁN: chạy các mô hình fold trên danh sách nút, lấy trung bình, ghi CSV.
 @torch.no_grad()
 def predict(a, dev):
-    from graph_data import PRED_DIR
     fids = list(a.folds or range(N_FOLDS))
     cks = [torch.load(WORK / a.save / f"fold{f}.pt", map_location="cpu", weights_only=False) for f in fids]
     c0 = cks[0]; views = parse_views(c0["views"]); NBRM[0], NBRM[1] = float(c0.get("nbr_mask", 0.0)), int(c0.get("nbr_dilate", 2))

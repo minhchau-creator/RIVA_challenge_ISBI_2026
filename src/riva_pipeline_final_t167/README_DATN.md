@@ -8,7 +8,7 @@ Hướng dẫn cài / chạy pipeline gốc: `src/README.md`. Script vẽ hình 
 
 | Mốc (Kaggle final) | Nội dung | File chính |
 |---|---|---|
-| 0.18623 | detector riêng (RT-DETR / Center-DETR) → UNI2-h + LoRA → head cây HGB → hậu xử lý | `src/run_all_stage.sh`, `src/stage0..3/` |
+| 0.22294 | bản cuối T167 (đầu-cuối) | `src/run_all_stage.sh`, `src/stage0..3/` |
 | v5 | UNI2-h + LoRA, lớp nền (ms_bgT1) | `src/stage2/t62_mslora.py`, `src/stage2/t34_e2e_lora.py` |
 | v6 | head cây HGB, đặc trưng tương đối theo ảnh | `src/stage2/t90_group_tree.py` |
 | nút / keepers | gộp điểm detector thành nút | `src/stage2/t76_gnn_context.py` |
@@ -18,6 +18,6 @@ Hướng dẫn cài / chạy pipeline gốc: `src/README.md`. Script vẽ hình 
 | **0.22071** | T160: Co-DETR s_c + 0.2 · ý kiến head thầy (học rời, 5 fold) | `src/experiments/t160_fuse.py` |
 | T161 | gói pipeline học rời thành 1 model | `src/stage2/t161_e2e_model.py`, `src/experiments/run_t161.sh` |
 | T162 / T165 / T166 | ablation nhánh R / A, oracle, bảng đặc trưng | `src/experiments/run_t162.sh`, `t165_checks.py`, `t166_feature_table.py` |
-| **0.21978** | T167: học ĐẦU-CUỐI (UNI2-h + LoRA + head v5 + head thầy, 1 optimizer), full train, 1 file model | `src/stage2/t167_e2e_train.py`, `src/stage2/t167_model.py`, `src/experiments/run_t167_full.sh` (theo fold: `run_t167.sh`) |
+| **0.22294** | T167 (w = 0.1): học ĐẦU-CUỐI (UNI2-h + LoRA + head v5 + head thầy, 1 optimizer), full train, 1 file model | `src/stage2/t167_e2e_train.py`, `src/stage2/t167_model.py`, `src/experiments/run_t167_full.sh` (theo fold: `run_t167.sh`) |
 
 Chấm điểm chính thức (mAP50-95 của cuộc thi): `riva_metrics/riva3c_tester.py`, `src/stage3/t51_submit.py`.

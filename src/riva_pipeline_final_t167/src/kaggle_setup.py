@@ -112,7 +112,7 @@ export RIVA_CONDA_ENV=none
     pkgs = {"torchmetrics": "torchmetrics", "pycocotools": "pycocotools", "timm": "timm", "skimage": "scikit-image"}
     if need:
         subprocess.run([sys.executable, "-m", "pip", "install", "-q", *[pkgs[m] for m in need]], check=False)
-    print("[kaggle] xong. Kiểm tra: !bash src/stage0/stage0_prepare.sh && bash src/stage3/stage3_postprocess.sh", flush=True)
+    print("[kaggle] xong. Kiểm tra: !bash src/stage0/stage0_prepare.sh && bash src/stage3/stage3_e2e_submit.sh", flush=True)
 
 
 # Đọc tham số dòng lệnh.

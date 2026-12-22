@@ -1,6 +1,5 @@
 """Stage 0 · Mask nhân CellposeSAM cho mọi ảnh (train / val / test / final) -> <RIVA_MASK_DIR>/<split>/<tên ảnh>.npz (khoá 'mask', instance id, 0 = nền).
-Dùng Cellpose-SAM công khai (`pip install cellpose>=4`, model mặc định 'cpsam'). Bản trong đồ án dùng CellposeSAM đã fine-tune;
-thí nghiệm thay bằng SAM công khai chỉ đổi mAP val .002–.004 -> pipeline không phụ thuộc mạnh vào bản mask.
+Dùng Cellpose-SAM công khai (`pip install cellpose>=4`, model mặc định 'cpsam').
 Chạy (GPU):  python -u src/stage0/cellpose_masks.py [--splits train val test final] [--diameter 0]
 """
 import argparse

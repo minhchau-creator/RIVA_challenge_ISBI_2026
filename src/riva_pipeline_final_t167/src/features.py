@@ -1,21 +1,17 @@
-"""TẦNG 2 · hàm dùng chung: UNI2-h, crop 3 cỡ -> token, ảnh xám + FFT, đặc trưng hình thái.
-Mọi crop đi qua extract_patches (tâm thực, dưới pixel, pad trắng) rồi to224 (MỘT hàm resize duy nhất cho train và suy luận).
+"""TẦNG 2 · hàm dùng chung: nạp UNI2-h và đo đặc trưng hình thái của nhân từ mask CellposeSAM.
+(Việc cắt crop 224 nằm ở t62_mslora.make_views.)
 """
 # THƯ VIỆN VÀ HÀM DÙNG CHUNG
 import json
 
 import numpy as np
 import torch
-import torch.nn as nn
-import torch.nn.functional as F
 
-from config import S, UNI2_DIR, CROP_NUC, CROP_CELL, CROP_CTX, VIT_IN, GRID, NUC_START_PX, WORK
-from geom import extract_patches, dihedral_tensor
+from config import S, UNI2_DIR, NUC_START_PX, WORK
 
 # Giá trị chuẩn hoá màu kiểu ImageNet, đầu vào của UNI2-h cần đúng thang này.
 MEAN = torch.tensor([0.485, 0.456, 0.406]).view(1, 3, 1, 1)
 STD = torch.tensor([0.229, 0.224, 0.225]).view(1, 3, 1, 1)
-CROPS = (CROP_NUC, CROP_CELL, CROP_CTX)
 
 
 # ---------------- backbone ----------------
@@ -41,67 +37,8 @@ def load_backbone(name="uni2-h", device="cuda"):
     return m
 
 
-# KHỐI 3. Phóng mọi vùng cắt về 224x224, kích thước UNI2-h nhận.
-def to224(x):
-    """(N, C, h, w) float trong [0, 1] -> (N, C, 224, 224). DUY NHẤT một cách resize cho mọi crop, mọi bước."""
-    return F.interpolate(x, size=(VIT_IN, VIT_IN), mode="bilinear", antialias=True, align_corners=False)
-
-
-@torch.no_grad()
-# Đưa các vùng cắt qua UNI2-h để lấy đặc trưng, không tính gradient.
-def encode(model, x224, valid224, grid=GRID):
-    """x224: (N, 3, 224, 224) [0, 1]; valid224: (N, 1, 224, 224). Trả cls (N, D), tok (N, grid², D), tok_valid (N, grid²) bool."""
-    return encode_tokens(model, x224, valid224, grid)
-
-
-# Như encode() nhưng có gradient. Trả về: cls (1 vector tóm tắt cả crop),
-# tok (lưới đặc trưng theo vị trí), tv (ô nào nằm trong ảnh).
-def encode_tokens(model, x224, valid224, grid=GRID):
-    """Như encode nhưng KHÔNG tắt gradient (t34 train LoRA trong UNI2-h)."""
-    dt = next(model.parameters()).dtype
-    x = ((x224 - MEAN.to(x224)) / STD.to(x224)).to(dt)
-    t = model.forward_features(x)                                      # (N, prefix + P, D), đã qua norm cuối
-    npt = model.num_prefix_tokens
-    n = int(round((t.shape[1] - npt) ** 0.5))
-    p = t[:, npt:].reshape(len(x), n, n, -1).permute(0, 3, 1, 2).float()
-    tok = F.adaptive_avg_pool2d(p, grid).flatten(2).transpose(1, 2)    # (N, grid², D)
-    tv = F.adaptive_avg_pool2d(valid224.float(), grid).flatten(1) > 0.5
-    return t[:, 0].float(), tok, tv
-
-
-# KHỐI 4. Quanh mỗi nhân cắt 3 cỡ: nhân, tế bào, vùng xung quanh.
-def crops_224(img, xy, variant=0, device="cpu"):
-    """Ảnh gốc + tâm (toạ độ hình học) -> {cỡ: (x224 (N, 3, 224, 224), valid224 (N, 1, 224, 224))} + crop 128 uint8 (N, 128, 128, 3).
-    Lật/xoay áp lên crop quanh tâm crop (chính xác), TRƯỚC khi resize."""
-    out, raw128 = {}, None
-    for c in CROPS:
-        p, v = extract_patches(img, xy, c, fill=255.0, device=device)
-        if variant:
-            p, v = dihedral_tensor(p, variant), dihedral_tensor(v, variant)
-        if c == CROP_CELL:
-            raw128 = p.round().clamp(0, 255).to(torch.uint8).permute(0, 2, 3, 1).cpu().numpy()
-        out[c] = (to224(p / 255.0), to224(v))
-    return out, raw128
-
-
-@torch.no_grad()
-# Lấy đặc trưng cho mọi nhân trong một ảnh, chia thành từng lô để không hết bộ nhớ GPU.
-def tokens_for(model, img, xy, variant=0, device="cuda", bs=64):
-    """Mọi tế bào của 1 ảnh -> dict: tok_n/tok_c/tok_x (N, G², D) fp16, val_n/val_c/val_x (N, G²), cls (N, D) fp16, crop128 uint8."""
-    res = {k: [] for k in ("tok_n", "tok_c", "tok_x", "val_n", "val_c", "val_x", "cls", "crop128")}
-    for i in range(0, len(xy), bs):
-        cr, raw = crops_224(img, xy[i:i + bs], variant, device)
-        for c, kt, kv in ((CROP_NUC, "tok_n", "val_n"), (CROP_CELL, "tok_c", "val_c"), (CROP_CTX, "tok_x", "val_x")):
-            cls, tok, tv = encode(model, *cr[c])
-            res[kt].append(tok.half().cpu().numpy()); res[kv].append(tv.cpu().numpy())
-            if c == CROP_CELL:
-                res["cls"].append(cls.half().cpu().numpy())
-        res["crop128"].append(raw)
-    return {k: np.concatenate(v) for k, v in res.items()}
-
-
 # ---------------- đặc trưng hình thái (mask CellposeSAM) ----------------
-# KHỐI 6. Đo hình thái nhân từ mask: to nhỏ, tròn méo, bờ có gồ ghề không.
+# KHỐI 2. Đo hình thái nhân từ mask: to nhỏ, tròn méo, bờ có gồ ghề không.
 MORPH_COLS = ["log_area", "circularity", "solidity", "eccentricity", "log_perimeter", "dist_centroid"]
 MORPH_DIM = len(MORPH_COLS) + 1                                         # + cờ có mask
 

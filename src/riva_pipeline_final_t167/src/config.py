@@ -72,9 +72,6 @@ BIAS_FILE = WORK / "label_bias.json"
 UNI2_DIR = _p("RIVA_UNI2_DIR", ROOT / "checkpoints/uni2-h")                    # pytorch_model.bin của UNI2-h
 METRICS_DIR = _p("RIVA_METRICS_DIR", ROOT / "riva_metrics")                    # bộ chấm chính thức
 # Kích thước vùng ảnh cắt quanh nhân và cách đưa vào UNI2-h.
-CROP_NUC, CROP_CELL, CROP_CTX = 64, 128, 256   # crop nhân (Q) / tế bào (K, V + CLS) / ngữ cảnh (K, V)
-VIT_IN = 224              # mọi crop được resize về 224 bằng MỘT hàm duy nhất (features.to224)
-GRID = 7                  # token patch của UNI2-h (16 x 16) được pool về GRID x GRID mỗi crop
 # Các số còn lại phục vụ những phiên bản trước; giữ lại vì một số file cũ vẫn import.
 RARE_THRESH = 1000        # nhãn có < RARE_THRESH tế bào trong train -> cache đủ 8 biến thể lật/xoay ở tầng 2
 NILM_ID = CLASSES.index("NILM")
