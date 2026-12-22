@@ -38,7 +38,7 @@ for _p in (_S, _S / "stage2", _S / "stage3", _S / "experiments"):
     if str(_p) not in sys.path:
         sys.path.insert(0, str(_p))
 from config import WORK, OUT, N_FOLDS, CLASSES, slide_of   # noqa: E402
-from t76_gnn_context import joint_logp, conf_of, aligned, norm_logp, fit_pca, apply_pca   # noqa: E402
+from t76_nodes import joint_logp, conf_of, aligned, norm_logp, fit_pca, apply_pca   # noqa: E402
 from t156_advisor import AdvisorHead, supcon, feats, add_v5, logprior_t, BG   # noqa: E402
 
 N = len(CLASSES); PCA = 64

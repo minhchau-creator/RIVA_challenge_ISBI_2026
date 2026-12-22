@@ -27,7 +27,7 @@ src/
 ├─ stage1/  stage1_detect.sh · stage1_detect.py · t18_match_nodes.py
 │   ├─ rt-detr/  t12 · t13 · rtdetr-x-p2.yaml · t15 · t16 · t17          (nút ảnh train)
 │   └─ co-detr/  setup_top1.sh · infer_codetr · codetr_points · eval_points   (Co-DETR top-1)
-├─ stage2/  t62_mslora (v5) · t34_e2e_lora (LoRA) · t123_avg_folds · t76_gnn_context (nút, z) · morph_stats · t156_advisor (khối hiệu chỉnh)
+├─ stage2/  t62_mslora (v5) · t34_e2e_lora (LoRA) · t123_avg_folds · t76_nodes (nút, z) · morph_stats · t156_advisor (khối hiệu chỉnh)
 │           · t167_e2e_train (học đầu-cuối) · t167_model (gói một file) · t161_e2e_model (các khối ghép)
 ├─ stage3/  stage3_e2e_submit.sh · t51_submit.py (bộ chấm, gộp trùng, tạo dòng nộp) · t92_class_ap.py · nuclick_feats · tier66_kong
 └─ experiments/  run_t167_full.sh (train + nộp) · run_t169_all.sh (ablation) · run_t171.sh (thời gian suy luận) · run_t172.sh · t160_fuse.py · ...

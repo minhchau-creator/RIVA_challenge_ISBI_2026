@@ -42,7 +42,7 @@ for _p in (_S, _S / "stage1", _S / "stage2", _S / "stage3", _S / "experiments"):
 from scipy.spatial import cKDTree   # noqa: E402
 from config import WORK, OUT, ANN_DIR, CLASSES, N_FOLDS, images_of, image_path, load_image, load_mask, to_geom   # noqa: E402
 from t51_submit import make_rows, official_map   # noqa: E402
-from t147_s1_diag import q_raw   # noqa: E402
+from t76_nodes import q_raw   # noqa: E402
 
 N_CLS = len(CLASSES); BG = N_CLS
 COLS = ["image_filename", "x", "y", "width", "height", "conf", "class"]
@@ -195,8 +195,8 @@ class AdvisorHeads(nn.Module):
     def feats(self, K, B, Zp, T66, NC, MO, nuc_by, m_rel):
         """= t156_advisor.feats(img_ctx=True) với đặc trưng trong bộ nhớ."""
         from t156_advisor import rstd, rel_in_image
-        from t76_gnn_context import softmax
-        from t90_group_tree import image_rel
+        from t76_nodes import softmax
+        from t76_nodes import image_rel
         S = self.stats; Mx = np.concatenate([T66, NC], 1).astype(np.float32)
         Mn, _ = rstd(Mx, S["m"]); NCs = Mn[:, 66:77]
         w = np.clip(softmax(B)[:, :BG].sum(1), 1e-3, None)
@@ -212,7 +212,7 @@ class AdvisorHeads(nn.Module):
     def forward(self, K, folds, T66, NC, MO, nuc_by):
         """folds[f] = (log p(c|tb) v5 fold f, p_tb fold f, z fold f) tại nút đại diện. Trả q = p(c | tb) TB 5 head."""
         from t156_advisor import drop_branches, add_v5, cls_mix, logprior_t, run_model
-        from t76_gnn_context import joint_logp, conf_of
+        from t76_nodes import joint_logp, conf_of
         lp = logprior_t(self.dev); Pj = 0
         for f, (head, meta) in enumerate(zip(self.heads, self.metas)):
             Lc, pl, Z = folds[f]
@@ -276,7 +276,7 @@ class CervixE2E(nn.Module):
                     heads=heads, pca=dict(mean=pc["mean"], comps=pc["comps"]), stats=load_stats(D / tag / "stats.npz"), w=w)
 
     def predict(self, names, verbose=True):
-        from t76_gnn_context import select
+        from t76_nodes import select
         from tier66_kong import scalar_features
         from nuclick_feats import load_nuclick, image_feats
         from features import morph_raw, morph_features

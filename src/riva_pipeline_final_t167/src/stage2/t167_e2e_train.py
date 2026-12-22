@@ -74,8 +74,8 @@ for _p in (_S, _S / "stage1", _S / "stage2", _S / "stage3", _S / "experiments"):
     if str(_p) not in sys.path:
         sys.path.insert(0, str(_p))
 from config import WORK, OUT, N_FOLDS, SEED, CLASSES, ANN_DIR, images_of   # noqa: E402
-from t76_gnn_context import root, aligned, softmax   # noqa: E402
-from t74_gnn_dedup import fold_map
+from t76_nodes import root, aligned, softmax   # noqa: E402
+from t76_nodes import fold_map
 import t62_mslora as T62
 from t34_e2e_lora import lora_backbone, lora_state, reset_lora, AMP_DT
 from t156_advisor import AdvisorHead, feats, add_v5, cls_mix, cls_diag, logprior_t, run_model, BG
@@ -283,7 +283,7 @@ COLS = ["image_filename", "x", "y", "width", "height", "conf", "class"]
 def codetr_set(D, K, nt, base, limit=0):
     """Nút val + test (phần sau phần train của keepers) + mọi thứ cố định để chấm / ghi file nộp.
     limit > 0 (chạy thử): chỉ N ảnh đầu của MỖI split."""
-    from t147_s1_diag import q_raw
+    from t76_nodes import q_raw
     Ke = K.iloc[nt:].copy(); Ke["_row"] = np.arange(nt, len(K)); Ke = Ke.reset_index(drop=True)   # _row: số hàng trong keepers (đọc t66 / nc / morph)
     splits = sorted(Ke.split.unique())
     if limit:
@@ -442,7 +442,7 @@ def train(a, dev):
             if a.full:
                 Qv, Bv = head_q(model, views, head, dz, pmu, pW, S, E, np.flatnonzero(E["val"]), D, dev, lp, a.eval_bs, ablate=a.ablate)
                 return val_map(E, Qv, a.w), val_map(E, softmax(Bv), a.w), {}  # (cả mô hình, riêng head v5 hiện tại, —)
-            from t90_group_tree import image_rel
+            from t76_nodes import image_rel
             Zr, Bh = encode(model, names, XY, ho, views, dev, a.eval_bs)
             Zp = (Zr.astype(np.float32) - pmu) @ pW.T
             R = add_v5(np.concatenate([to_np_std(image_rel(Kh, Bh, Zp)[0]), A[ho]], 1), Bh)   # [so trong ảnh 73 | A 5 | v5_in 17]

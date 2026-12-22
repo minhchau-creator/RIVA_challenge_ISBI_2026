@@ -18,8 +18,8 @@ for _p in (_S, _S / "stage2", _S / "stage3", _S / "experiments"):
         sys.path.insert(0, str(_p))
 from config import WORK, OUT, ANN_DIR, images_of, slide_of   # noqa: E402
 from t51_submit import official_map, make_rows   # noqa: E402
-from t147_s1_diag import q_raw   # noqa: E402
-from t76_gnn_context import aligned, norm_logp   # noqa: E402
+from t76_nodes import q_raw   # noqa: E402
+from t76_nodes import aligned, norm_logp   # noqa: E402
 
 SRCS = {"v5": "MS_bgT1", "head_mrel_r_vk": "ADV_h_mrel_r_vk_ms_bgT1", "head_r_vk": "ADV_h_r_vk_ms_bgT1"}
 WS = [0.0, 0.1, 0.2, 0.3, 0.5, 0.75, 1.0]

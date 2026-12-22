@@ -1,6 +1,6 @@
 """LoRA cho UNI2-h: thêm 2 ma trận nhỏ A, B vào query và value của mọi khối attention, chỉ học phần thêm này.
 UNI2-h gốc giữ nguyên. B = 0 lúc đầu nên mô hình khởi đầu trùng UNI2-h gốc.
-Dùng bởi t62_mslora (train v5), t76_gnn_context, t167_e2e_train và t167_model.
+Dùng bởi t62_mslora (train v5), t76_nodes, t167_e2e_train và t167_model.
 """
 import math
 

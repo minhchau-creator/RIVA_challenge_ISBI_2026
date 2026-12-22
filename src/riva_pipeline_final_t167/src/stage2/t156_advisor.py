@@ -56,8 +56,8 @@ from PIL import Image
 from scipy.spatial import cKDTree
 
 from config import WORK, N_FOLDS, SEED, CLASSES, ANN_DIR, to_geom, load_mask
-from t76_gnn_context import root, joint_logp, conf_of, aligned, softmax, ring_hist, RES, fit_pca, apply_pca
-from t74_gnn_dedup import fold_map
+from t76_nodes import root, joint_logp, conf_of, aligned, softmax, ring_hist, RES, fit_pca, apply_pca
+from t76_nodes import fold_map
 
 N_CLS = len(CLASSES); BG = N_CLS
 
@@ -79,7 +79,7 @@ def gt_ref(K, r):
 
 # CHUẨN BỊ: tính trước Tier66, NuClick và nhãn Confidence cho mọi nút.
 def prep(a):
-    from t134_objectness import img_file
+    from t76_nodes import img_file
     from tier66_kong import scalar_features
     from nuclick_feats import load_nuclick, image_feats
     D = root(a); K = pd.read_csv(D / "keepers.csv"); XY = K[["x", "y"]].to_numpy(float)
@@ -235,7 +235,7 @@ def feats(D, K, sl, base, stats=None, rings=False, img_ctx=False, Zp=None, m_rel
     Mx = np.concatenate([T66, NC], 1).astype(np.float32)
     Mn, S["m"] = rstd(Mx, None if fit else S["m"]); NCs = Mn[:, 66:77]; Rb = []
     if img_ctx:
-        from t90_group_tree import ctx_feats, image_rel
+        from t76_nodes import ctx_feats, image_rel
         w = np.clip(softmax(base)[:, :BG].sum(1), 1e-3, None)
         dl, q = rel_in_image(K, Mx, w); dn, S["d"] = rstd(dl, None if fit else S["d"])
         Mn = np.concatenate(([] if m_rel else [Mn]) + [dn, np.nan_to_num(q - 0.5, nan=0.0)], 1).astype(np.float32)   # --m_rel: bỏ phần tuyệt đối

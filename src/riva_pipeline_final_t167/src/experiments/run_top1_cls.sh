@@ -33,6 +33,6 @@ python -u "$SRC/stage2/t123_avg_folds.py" --name $B || exit 1
 # [2] Xuất đặc trưng z. Có sẵn z_train của một lần chạy trước (ms_bgC) thì chép lại cho nhanh, không thì mã hoá lại từ đầu.
 RT=""; [ -f "$W/t76/ms_bgC/z_train.npy" ] && RT="--reuse_train ms_bgC"
 echo "== [2] t76 dump (z của mọi nút) $RT   $(date +%H:%M)"
-python -u "$SRC/stage2/t76_gnn_context.py" dump --save $SV --oof MS_bg_oofall --base $B $RT --eval_bs ${EVAL_BS:-32} --device $DEV 2>&1 \
+python -u "$SRC/stage2/t76_nodes.py" dump --save $SV --oof MS_bg_oofall --base $B $RT --eval_bs ${EVAL_BS:-32} --device $DEV 2>&1 \
   | grep --line-buffered -a -E "^train|^eval|z_train|dump fold|^->|!!|Error|Traceback" || exit 1
 echo "=== DONE top1_cls $(date +%H:%M)"

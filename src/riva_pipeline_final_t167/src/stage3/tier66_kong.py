@@ -1,6 +1,6 @@
 """Tier66: 66 local stain / texture descriptors around a point (no mask needed).
 COPIED VERBATIM from the Center-DETR post-processing of team Yan Kong (RIVA Track A), src/stage1/co-detr/tier66.py — credit them.
-Used by t134_objectness.py only. xy = image pixel coordinates (geometry)."""
+Dùng bởi t156_advisor.py (prep) và t167_model.py. xy = image pixel coordinates (geometry)."""
 # 66 số mô tả màu và kết cấu quanh một điểm, chép từ code của đội Yan Kong (ghi công).
 import numpy as np
 from scipy.ndimage import gaussian_filter, laplace

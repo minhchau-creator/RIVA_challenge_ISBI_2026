@@ -42,7 +42,7 @@ from t167_e2e_train import build_encoder, fwd, ptb_logit_np, N_CLS          # sy
 from t161_e2e_model import (CoDETRBridge, boxes_to_points, NucleusMasks, nuclei_table, AdvisorHeads, OpinionFusion, compare, COLS)
 from config import WORK, OUT, ANN_DIR, images_of, load_image
 from t51_submit import make_rows, official_map
-from t147_s1_diag import q_raw
+from t76_nodes import q_raw
 from t34_e2e_lora import reset_lora
 from t156_advisor import AdvisorHead, add_v5, cls_mix, logprior_t, run_model, BG
 
@@ -99,7 +99,7 @@ class CervixE2E(nn.Module):
 
     # DỰ ĐOÁN theo 9 bước, đánh số [1] đến [9] trong code.
     def predict(self, names, verbose=True):
-        from t76_gnn_context import select
+        from t76_nodes import select
         from tier66_kong import scalar_features
         from nuclick_feats import load_nuclick, image_feats
         from features import morph_raw, morph_features
