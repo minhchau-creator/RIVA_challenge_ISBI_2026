@@ -4,10 +4,11 @@
 - Fold: train chính thức chia 5 fold theo slide (StratifiedGroupKFold, stratify theo nhãn tế bào); val chính thức = hold-out (fold = -1);
   ảnh không có nhãn (test / final) -> fold = -2.
 
-Chạy:  python src/stage1/t18_match_nodes.py --cells cells.csv
+Chạy:  python src/stage1/t18_match_nodes.py --cells fused.csv
 Kết quả: <RIVA3_WORK>/nodes.csv : node_id, image_filename, split, fold, x, y, det_score, y_label, source, match_dist
          <RIVA3_OUT>/t18_match/summary.csv (recall theo nhãn, train và val)
 """
+# THƯ VIỆN
 import argparse
 
 import numpy as np
@@ -18,6 +19,7 @@ from sklearn.model_selection import StratifiedGroupKFold
 from config import WORK, OUT, N_FOLDS, SEED, MATCH_PX, CLASSES, load_annotations, slide_of, to_geom
 
 
+# Chia 5 fold theo slide, các tỉ lệ lớp giữa các fold gần giống nhau.
 def assign_folds(ann):
     import json, os
     if os.environ.get("RIVA_FOLD_MAP"):                                     # ép cách chia cố định (vd folds_sklearn161.json = cách chia của Kaggle, sklearn 1.6.1)
@@ -35,6 +37,7 @@ def assign_folds(ann):
     return fold_of
 
 
+# Ghép một-một điểm phát hiện với nhãn (cách nhau tối đa 15 px).
 def match_image(P, cls, D):
     """P: (G, 2) GT hình học, cls: (G,), D: (N, 2) detection -> y_label (N,), dist (N,), mask GT đã khớp (G,)."""
     y = np.full(len(D), -1); dist = np.full(len(D), np.nan); hit = np.zeros(len(P), bool)
@@ -46,6 +49,7 @@ def match_image(P, cls, D):
     return y, dist, hit
 
 
+# CHƯƠNG TRÌNH CHÍNH
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("--cells", default="cells.csv"); ap.add_argument("--out", default="nodes.csv")
@@ -56,6 +60,8 @@ if __name__ == "__main__":
     split_of = dict(zip(ann.image_filename, ann.split))
     gt_by = dict(tuple(ann.groupby("image_filename")))
     parts, summ = [], []
+    # KHỐI 1. Mỗi ảnh: điểm nào trùng nhãn thì nhận lớp đó, còn lại là -1;
+    # nhãn bị bỏ sót được thêm vào để train.
     for f in sorted(set(cells.image_filename) | set(ann.image_filename)):
         g = cells[cells.image_filename == f]
         D = g[["x", "y"]].to_numpy()
@@ -72,11 +78,13 @@ if __name__ == "__main__":
         for k, v in base.items():
             part[k] = v
         parts.append(part)
+    # KHỐI 2. Lưu bảng nút.
     nodes = pd.concat(parts, ignore_index=True)
     nodes.insert(0, "node_id", np.arange(len(nodes)))
     nodes = nodes[["node_id", "image_filename", "split", "fold", "x", "y", "det_score", "y_label", "source", "match_dist"]]
     nodes.to_csv(WORK / a.out, index=False, float_format="%.6f")
 
+    # KHỐI 3. In tỉ lệ nhân tìm được theo từng lớp.
     s = pd.concat(summ)
     tab = s.groupby(["split", "cls"]).hit.agg(n_gt="size", recall="mean").reset_index()
     tab["label"] = tab.cls.map(dict(enumerate(CLASSES)))

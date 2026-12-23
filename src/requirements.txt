@@ -16,3 +16,4 @@ pycocotools
 matplotlib
 tqdm
 huggingface_hub
+monai                   # NuClick (BasicUNet), đặc trưng nhân tại nút

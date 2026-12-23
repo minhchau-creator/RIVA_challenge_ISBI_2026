@@ -1,9 +1,11 @@
 # RT-DETR-X + tầng P2 (stride 4) cho riva_pipeline_3, 1 lớp 'cell'.
 # Giống rtdetr-x.yaml đến lớp 25 (backbone + FPN tới P3); thêm nhánh FPN xuống P2 (lớp 26-30), PAN đi lên lại P3/P4/P5,
 # decoder nhận 4 mức (P2, P3, P4, P5). 500 query (ảnh có ~200 tế bào). Trọng số rtdetr-x.pt được ánh xạ lại trong t13_rtdetr.py init.
+# Số lớp: 1 ('cell'), chỉ tìm nhân, chưa phân loại.
 nc: 1
 scales:
   x: [1.00, 1.00, 2048]
+# Phần thân mạng (backbone): trích đặc trưng từ ảnh ở nhiều độ phân giải.
 
 backbone:
   - [-1, 1, HGStem, [32, 64]] # 0-P2/4

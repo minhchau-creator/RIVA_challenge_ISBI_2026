@@ -6,6 +6,7 @@ Khoảng diện tích 'bình thường' = phân vị 1–99 % diện tích các 
 Chạy:  python src/stage0/t10_nuclei.py
 Kết quả: <RIVA3_WORK>/nuclei.csv, nuclei_area_range.json
 """
+# THƯ VIỆN
 import json
 
 import numpy as np
@@ -15,9 +16,11 @@ from tqdm import tqdm
 
 from config import WORK, MASK_DIR, load_annotations
 
+# CHƯƠNG TRÌNH CHÍNH
 if __name__ == "__main__":
     rows = []
     paths = sorted(MASK_DIR.glob("*/*.npz"))
+    # KHỐI 1. Với mỗi mask: đo tâm, diện tích, chu vi, độ tròn của từng nhân.
     for p in tqdm(paths):
         m = np.load(p)["mask"]
         if m.max() == 0:
@@ -32,6 +35,8 @@ if __name__ == "__main__":
     nuc = pd.concat(rows, ignore_index=True)
     nuc.to_csv(WORK / "nuclei.csv", index=False)
 
+    # KHỐI 2. Tìm khoảng diện tích bình thường của nhân (bỏ 1% nhỏ nhất và 1% lớn nhất),
+    # dùng để loại mask sai.
     # diện tích nhân 'bình thường': nhân chứa điểm GT trong tập train
     ann = load_annotations()
     tr = ann[ann.split == "train"]

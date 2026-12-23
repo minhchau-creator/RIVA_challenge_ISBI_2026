@@ -1,6 +1,6 @@
 """v5 · MS-LoRA: UNI2-h + LoRA đọc CHUNG một chuỗi token của nhiều góc nhìn (đa tỉ lệ) quanh cùng một tâm tế bào. Chỉ dữ liệu RIVA.
 - Góc nhìn (--views tên:px:đầu_vào): crop px x px quanh tâm THỰC (dưới pixel, extract_patches, nền trắng ngoài ảnh) trên ảnh GỐC
-  (không StainNet) -> resize đầu_vào (bội của patch 14). Mỗi góc nhìn: patch embed + pos. embedding nội suy riêng + CLS + register riêng
+  -> resize đầu_vào (bội của patch 14). Mỗi góc nhìn: patch embed + pos. embedding nội suy riêng + CLS + register riêng
   + scale embedding học được; ghép mọi góc nhìn thành 1 chuỗi -> các khối ViT (self-attention = attention CHÉO tỉ lệ) -> z = [CLS_1 ‖ CLS_2 ...].
   A0' = ctx:224:224 (1 góc nhìn, cùng code) · A1 = ctx:256:224 nuc:64:112 · A1b = + cell:128:112 · A1c = nuc:96:168 · A2 = ctx:320:224.
 - Head lớp: phẳng (8 lớp) hoặc --hier: cây Bethesda {NILM, ENDO, INFL, BẤT THƯỜNG} -> {thấp: ASCUS, LSIL | cao: HSIL, ASCH, SCC},
@@ -48,10 +48,11 @@ from config import WORK, OUT, N_FOLDS, SEED, CLASSES, ORD_TARGET, load_annotatio
 from features import MEAN, STD
 from geom import extract_patches, dihedral_tensor
 from t18_match_nodes import assign_folds, slide_of
-from t31_fusion import class_weights
 from t34_e2e_lora import lora_backbone, lora_state, reset_lora, AMP_DT
 
+# CẤU HÌNH CHUNG: số lớp, thư mục, các cặp lớp hay nhầm.
 N_CLS = len(CLASSES)
+PRED_DIR = WORK / "stage4"                       # nơi ghi file dự đoán pred_<tên>.csv
 UPOOL = None
 RAW_DIR = WORK / "raw_imgs"
 RES = OUT / "t62_mslora"
@@ -63,6 +64,7 @@ PAIRS |= {(b, a) for a, b in PAIRS}
 NBR = {"ASCUS": ["NILM", "LSIL"], "ASCH": ["HSIL", "NILM"], "HSIL": ["ASCH", "SCC"], "SCC": ["HSIL"], "LSIL": ["ASCUS"]}
 
 
+# Làm mềm nhãn: chia một ít xác suất cho lớp gần giống.
 def smooth_matrix(eps):
     """(8, 8) mỗi hàng = phân bố nhãn mục tiêu của lớp GT: (1 - eps) cho chính nó + eps chia đều cho lớp lân cận (NBR)."""
     S = np.eye(N_CLS, dtype=np.float32)
@@ -73,6 +75,7 @@ def smooth_matrix(eps):
     return S
 
 
+# Đổi chuỗi 'tên:cỡ_cắt:cỡ_vào' thành danh sách góc nhìn.
 def parse_views(vs):
     out = []
     for v in vs:
@@ -81,6 +84,7 @@ def parse_views(vs):
     return out
 
 
+# Đọc ảnh gốc, lưu đệm dạng .npy cho nhanh.
 def raw_image(name):
     p = RAW_DIR / (name + ".npy")
     if p.exists():
@@ -89,9 +93,73 @@ def raw_image(name):
     return img
 
 
+SHIFT = [0.0, 1.0, (1, 3, 6, 7)]                                           # v5': --shift_px R, --shift_rare M, lớp hiếm (ENDO, ASCUS, ASCH, SCC) — dịch tâm crop GT khi train
 NBRM = [0.0, 2]                                                            # M4 --nbr_mask BETA --nbr_dilate D (đặt trong train / đọc từ checkpoint khi predict)
+PAIR = [0.0, 0.5, 0.7]                                                     # T158 --pair_con W, --pair_pos (xác suất cặp dương), --pair_nb (cặp âm: tỉ lệ lấy nhân hàng xóm thay vì điểm ngoài nhân)
 
 
+PAIR_MASK = ["nuclick"]                                                    # T158 --pair_mask: nguồn "vùng nhân đúng" tại điểm GT
+_NCK = {}
+
+
+# Mask NuClick của điểm nhãn gần nhất.
+def nuclick_own(name, xy):
+    """Mask NuClick (t158_nuclick_masks.py) của điểm GT gần xy nhất (≤ 1 px): (x0, y0, s, m 128x128) hoặc None."""
+    if name not in _NCK:
+        p = WORK / "t158_nuclick" / f"{name}.npz"
+        _NCK[name] = dict(np.load(p)) if p.exists() else None
+        if len(_NCK) > 64:
+            _NCK.pop(next(iter(_NCK)))
+    d = _NCK[name]
+    if d is None or not len(d["gxy"]):
+        return None
+    j = int(np.argmin(np.hypot(*(d["gxy"] - np.asarray(xy, np.float32)).T)))
+    if np.hypot(*(d["gxy"][j] - xy)) > 1.0 or not d["m"][j].any():
+        return None
+    return float(d["org"][j][0]), float(d["org"][j][1]), float(d["s"]), d["m"][j]
+
+
+# Tạo điểm lệch giống detector để học cặp (thí nghiệm, bản cuối không dùng).
+def pick_partner(lab, xy, rng, own=None):
+    """T158 (contrastive ý thầy, cách B): điểm 'kiểu DETR' p ghép với điểm GT q.
+    Vùng nhân ĐÚNG: own = mask NuClick tại q (point prompt, mặc định) — nếu None thì instance CellposeSAM chứa q (hoặc gần nhất trong 6 px).
+    Dương (1): p = pixel ngẫu nhiên TRONG nhân đúng, cách q >= 3 px. Âm (0): p trên NHÂN KHÁC (instance CellposeSAM ≤ 60 px, phần nằm ngoài
+    nhân đúng) hoặc NGOÀI mọi nhân, cách q 12–40 px. Trả (p_xy hình học, nhãn) hoặc (None, -1)."""
+    H, W = lab.shape; x, y = float(xy[0]), float(xy[1]); ix, iy = min(max(int(x), 0), W - 1), min(max(int(y), 0), H - 1)
+    y0, y1, x0, x1 = max(iy - 60, 0), min(iy + 61, H), max(ix - 60, 0), min(ix + 61, W); win = np.asarray(lab[y0:y1, x0:x1])
+    cy, cx = iy - y0, ix - x0; gy, gx = np.mgrid[0:win.shape[0], 0:win.shape[1]]; d = np.hypot(gy - cy, gx - cx)
+    if own is not None:                                                    # mask NuClick (cửa sổ thu phóng s) -> lưới pixel ảnh gốc của win
+        ox, oy, s, m = own; u = ((x0 + gx + 0.5 - ox) * s).astype(int); v = ((y0 + gy + 0.5 - oy) * s).astype(int)
+        ok = (u >= 0) & (u < m.shape[1]) & (v >= 0) & (v < m.shape[0]); mine = np.zeros(win.shape, bool); mine[ok] = m[v[ok], u[ok]]
+    else:
+        cid = int(win[cy, cx])
+        if cid == 0:
+            w6 = win[max(cy - 6, 0):cy + 7, max(cx - 6, 0):cx + 7]
+            if (w6 > 0).any():
+                yy, xx = np.nonzero(w6); k = np.argmin((yy + max(cy - 6, 0) - cy) ** 2 + (xx + max(cx - 6, 0) - cx) ** 2); cid = int(w6[yy[k], xx[k]])
+        mine = (win == cid) if cid else np.zeros(win.shape, bool)
+
+    def at(mm):
+        yy, xx = np.nonzero(mm)
+        if not len(yy):
+            return None
+        k = rng.integers(len(yy)); return np.array([x0 + xx[k] + rng.uniform(0.1, 0.9), y0 + yy[k] + rng.uniform(0.1, 0.9)])
+    if mine.any() and rng.random() < PAIR[1]:
+        p = at(mine & (d >= 3)) if (mine & (d >= 3)).any() else at(mine)
+        return (p, 1) if p is not None else (None, -1)
+    others = (win > 0) & ~mine
+    if others.any() and rng.random() < PAIR[2]:
+        ids, cnt = np.unique(win[others], return_counts=True); tot = np.bincount(win.ravel())[ids]
+        ids = ids[(cnt >= 0.8 * tot) & (cnt >= 20)]                        # nhân khác thật sự: ≥ 80 % diện tích nằm ngoài nhân đúng
+        if len(ids):
+            p = at((win == rng.choice(ids)) & ~mine)
+            if p is not None:
+                return p, 0
+    p = at((win == 0) & ~mine & (d >= 12) & (d <= 40))
+    return (p, 0) if p is not None else (None, -1)
+
+
+# Đọc mask nhân, lưu đệm.
 def mask_image(name):
     """Mask instance nhân CellposeSAM (H, W) int, cache .npy cạnh raw_imgs; không có mask -> toàn 0."""
     p = RAW_DIR / (name + "_lab.npy")
@@ -102,6 +170,7 @@ def mask_image(name):
     return m
 
 
+# Đánh dấu các nhân hàng xóm, để có thể che đi.
 def other_nuclei(lab, xy, px, dil):
     """(N, 1, px, px) float: 1 ở pixel thuộc nhân KHÁC nhân trung tâm (giãn dil px), 0 nơi khác. Nhân trung tâm = instance tại tâm
     (hoặc instance gần nhất trong 6 px); không có -> mọi nhân trong crop đều là 'khác' trừ vùng 6 px quanh tâm."""
@@ -122,6 +191,7 @@ def other_nuclei(lab, xy, px, dil):
     return torch.from_numpy(out)
 
 
+# Mặt nạ tròn làm mờ vùng xa tâm.
 def fade_mask(px, inp, r, soft):
     """(1, 1, inp, inp): 1 trong vòng tròn bán kính r px (đơn vị crop gốc) quanh tâm, mờ dần ra 0 với độ rộng soft px."""
     t = (torch.arange(inp, dtype=torch.float32) + 0.5) * px / inp - px / 2
@@ -133,6 +203,7 @@ _RGB2XYZ = [[0.412453, 0.357580, 0.180423], [0.212671, 0.715160, 0.072169], [0.0
 _WHITE = [0.95047, 1.0, 1.08883]
 
 
+# Đổi màu giữa RGB và LAB, dùng khi đổi kiểu nhuộm.
 def rgb2lab_t(x):
     """x (..., 3) sRGB [0, 1] -> CIELAB (D65), bằng torch cho nhanh trong worker."""
     x = x.clamp(0, 1); lin = torch.where(x <= 0.04045, x / 12.92, ((x + 0.055) / 1.055) ** 2.4)
@@ -148,6 +219,7 @@ def lab2rgb_t(lab):
     return torch.where(lin <= 0.0031308, 12.92 * lin, 1.055 * lin.clamp(min=1e-9) ** (1 / 2.4) - 0.055).clamp(0, 1)
 
 
+# Thống kê màu nhuộm của từng slide.
 def slide_lab_stats(names, by_image=False):
     """Thống kê nhuộm từng SLIDE (hoặc từng ẢNH nếu by_image): trung bình + độ lệch chuẩn LAB của pixel mô (không phải nền trắng), cache WORK/t62_stain/."""
     f = WORK / "t62_stain" / ("image_lab.csv" if by_image else "slide_lab.csv"); f.parent.mkdir(parents=True, exist_ok=True)
@@ -170,6 +242,7 @@ def slide_lab_stats(names, by_image=False):
     return have
 
 
+# Đổi màu một crop sang kiểu nhuộm của slide khác (tăng cường dữ liệu).
 def stain_transfer(x, src, tgt, keep_l=False):
     """Reinhard: x (N, 3, H, W) [0, 1]; src, tgt = 6 số (mean LAB, std LAB). src = thống kê CẢ SLIDE nguồn (không phải của crop)
     -> giữ nguyên khác biệt màu GIỮA các tế bào trong một slide, chỉ đổi 'kiểu nhuộm' chung. src = None (RandStainNA): thống kê của CHÍNH crop, pixel mô.
@@ -188,6 +261,7 @@ def stain_transfer(x, src, tgt, keep_l=False):
     return (m * out + (1 - m) * v).permute(0, 3, 1, 2)
 
 
+# KHỐI CẮT ẢNH: cắt quanh nhân, lật/xoay và chỉnh màu giống nhau cho mọi góc nhìn.
 def make_views(img, xy, views, k=0, jit=None, fade=None, stain=None, lab=None):
     """img uint8 (H, W, 3); xy (N, 2) toạ độ hình học -> list theo góc nhìn: (N, 3, đầu_vào, đầu_vào) trong [0, 1].
     Lật / xoay k và jitter màu (b, c, s) giống nhau cho mọi góc nhìn."""
@@ -226,7 +300,9 @@ def make_views(img, xy, views, k=0, jit=None, fade=None, stain=None, lab=None):
     return out
 
 
+# KHỐI DỮ LIỆU
 # ---------------- dữ liệu ----------------
+# Lập bảng mẫu: nhãn thật là mẫu dương, điểm cách xa mọi nhãn là mẫu nền.
 def build_table(a):
     """Mẫu dương = mọi điểm GT (train + val, toạ độ hình học); mẫu âm = detection nền thật (cách mọi GT > far_px), lấy ∝ det_score."""
     ann = load_annotations().reset_index(drop=True)
@@ -270,12 +346,14 @@ def build_table(a):
     return pd.concat(parts, ignore_index=True)
 
 
+# Độ chồng khít của hai khung, dùng làm nhãn mềm.
 def box_iou(dx, dy, box=100.0):
     """IoU của 2 box vuông cạnh box lệch nhau (dx, dy) — đúng phép so của bộ chấm (box cố định 100 px)."""
     inter = np.clip(box - np.abs(dx), 0, None) * np.clip(box - np.abs(dy), 0, None)
     return inter / (2 * box * box - inter)
 
 
+# Một mẫu train = crop quanh một điểm cùng nhãn của nó.
 class CellSet(torch.utils.data.Dataset):
     def __init__(self, tab, views, train, jitter, gray_p=0.0, hue=0.0, ctx_drop=0.0, stain_p=0.0, stain_stats=None, stain_mode="slide", keep_l=False, tut=None):
         self.tut = tut                                                     # CONCH gia sư: (n, A) mục tiêu thuộc tính, NaN = không có
@@ -309,12 +387,26 @@ class CellSet(torch.utils.data.Dataset):
                 src = self.stats.loc[slide_of(self.names[i])].to_numpy(np.float32)
                 tgt = self.stats.iloc[np.random.randint(len(self.stats))].to_numpy(np.float32)
                 stain = (src, src + float(np.random.uniform(0, 1)) * (tgt - src))
-        xs = make_views(raw_image(self.names[i]), self.xy[i:i + 1], self.views, k, jit, fade, stain, mask_image(self.names[i]) if NBRM[0] > 0 else None)
+        xy = self.xy[i:i + 1]
+        if self.train and SHIFT[0] > 0 and self.y[i] >= 0 and self.q[i] >= 0.999:   # v5': chỉ điểm GT (q = 1) -> dịch ngẫu nhiên đều trong đĩa bán kính R (lớp hiếm x M)
+            r = SHIFT[0] * (SHIFT[1] if self.y[i] in SHIFT[2] else 1.0) * math.sqrt(np.random.rand()); t = np.random.uniform(0, 2 * math.pi)
+            xy = xy + np.array([[r * math.cos(t), r * math.sin(t)]])
+        xs = make_views(raw_image(self.names[i]), xy, self.views, k, jit, fade, stain, mask_image(self.names[i]) if NBRM[0] > 0 else None)
+        if self.train and PAIR[0] > 0:                                     # T158: crop thứ 2 tại điểm 'kiểu DETR' p, CÙNG phép lật / màu -> cặp chỉ khác VỊ TRÍ
+            pl, xp = -1, None
+            if self.y[i] >= 0 and self.q[i] >= 0.999:
+                own = nuclick_own(self.names[i], self.xy[i]) if PAIR_MASK[0] == "nuclick" else None
+                p, pl = pick_partner(mask_image(self.names[i]), self.xy[i], np.random.default_rng(), own)
+                if p is not None:
+                    xp = make_views(raw_image(self.names[i]), p[None], self.views, k, jit, fade, stain, None)
+            xp = xp or [torch.zeros_like(x) for x in xs]
+            return [x[0] for x in xs] + [x[0] for x in xp] + [int(pl), self.y[i], self.q[i]]
         if self.tut is not None:
             return [x[0] for x in xs] + [torch.from_numpy(self.tut[i]), self.y[i], self.q[i]]
         return [x[0] for x in xs] + [self.y[i], self.q[i]]
 
 
+# Chọn mẫu cân bằng giữa các lớp, lớp nền chiếm một tỉ lệ cố định.
 class Sampler(torch.utils.data.Sampler):
     """Chọn lớp: 8 lớp dương đều nhau, lớp âm (-1) với xác suất neg_frac; trong lớp chọn theo trọng số mẫu (cặp nhầm x hard_mult)."""
 
@@ -335,6 +427,7 @@ class Sampler(torch.utils.data.Sampler):
             yield int(self.rng.choice(self.idx[c], p=self.p[c]))
 
 
+# HỌC BÁN GIÁM SÁT (thí nghiệm, bản cuối không dùng).
 # ---------------- bán giám sát thầy–trò (--semi) ----------------
 def unlabeled_pool(a, tab):
     """Tế bào KHÔNG nhãn = detection thật trên ảnh TRAIN cách mọi GT > far_px (cùng tập 'nền' của v5) -> nhãn giả chỉ học 'LỚP NÀO', không đụng p_tb."""
@@ -406,7 +499,17 @@ class SemiTeacher:
         self.stat = dict(n=0, keep=0, cls=torch.zeros(N_CLS, device=self.prior.device)); return s
 
 
+
+# Trọng số lớp: lớp hiếm được coi trọng hơn.
+def class_weights(labels, power, n=N_CLS):
+    cnt = np.bincount(labels, minlength=n).astype(np.float64) + 1
+    w = (cnt / cnt.mean()) ** (-power)
+    return torch.tensor(w / w.mean(), dtype=torch.float32)
+
+
+# KHỐI MÔ HÌNH
 # ---------------- mô hình ----------------
+# Mô hình v5: UNI2-h + LoRA cho đặc trưng z, sau đó một lớp phân loại 9 lớp.
 class MSLoRA(nn.Module):
     def __init__(self, bb, n_views, hier, obj, obj_mlp=False, bg=False, proj_dim=0):
         super().__init__()
@@ -439,6 +542,7 @@ class MSLoRA(nn.Module):
         return {k: v.detach().cpu().clone() for k, v in self.state_dict().items() if not k.startswith("bb.")}
 
 
+# Đổi đầu ra của mô hình thành log xác suất từng lớp.
 def leaf_logp(out, hier, bg=False):
     """-> log p(lớp) (B, 8); với bg: log xác suất CHUNG p(lớp, là tế bào) (8 cột đầu của softmax 9 lớp, tổng = 1 - p_nền)."""
     if not hier:
@@ -453,10 +557,12 @@ def leaf_logp(out, hier, bg=False):
     return lp
 
 
+# CÁC HÀM LOSS
 HARD_PAIRS = [("HSIL", "ASCH"), ("HSIL", "SCC"), ("ASCH", "SCC"), ("NILM", "INFL"), ("INFL", "LSIL"), ("ASCUS", "LSIL"),
               ("ASCUS", "NILM"), ("ENDO", "SCC"), ("ENDO", "HSIL"), ("LSIL", "HSIL")]
 
 
+# Phạt nặng hơn ở các cặp lớp hay nhầm.
 def hard_neg_matrix(beta):
     """(9, 9) trọng số cặp âm: beta cho cặp lớp hay nhầm (t66 / t72), 1 cho phần còn lại; chỉ số 8 = nền."""
     W = torch.ones(N_CLS + 1, N_CLS + 1)
@@ -465,6 +571,7 @@ def hard_neg_matrix(beta):
     return W
 
 
+# SupCon: kéo đặc trưng cùng lớp lại gần, đẩy khác lớp ra xa.
 def supcon_queue(zp, lab, Qz, Ql, t, Wn):
     """Supervised contrastive (Khosla 2020) với hàng đợi bộ nhớ (MoCo / HERO): neo = micro-batch hiện tại (có gradient),
     ứng viên = batch + hàng đợi (đã detach). Cặp âm thuộc cặp lớp khó được nhân trọng số Wn (> 1 = đẩy mạnh hơn)."""
@@ -484,6 +591,7 @@ def supcon_queue(zp, lab, Qz, Ql, t, Wn):
 SOFT_LABELS = {"INFL": {"INFL": 0.9, "NILM": 0.1}, "ASCUS": {"ASCUS": 0.6, "INFL": 0.2, "LSIL": 0.2}, "ASCH": {"ASCH": 0.6, "HSIL": 0.3, "INFL": 0.1}}
 
 
+# Độ giống nhau giữa các nhãn theo thang Bethesda.
 def soft_label_sim():
     """(9, 9) độ giống nhãn = cosine của vector nhãn mềm (chỉ số 8 = nền, one-hot). Ví dụ ASCUS~LSIL .30, ASCH~HSIL .45, ASCUS~HSIL 0."""
     S = torch.eye(N_CLS + 1)
@@ -495,6 +603,7 @@ def soft_label_sim():
     return S @ S.T
 
 
+# SupCon bản mềm (thí nghiệm).
 def supcon_soft_queue(zp, lab, Qz, Ql, t, M):
     """SupCon MỀM: với mỗi neo i, phân phối mục tiêu trên ứng viên j (batch + hàng đợi, trừ chính nó) tỉ lệ với độ giống nhãn M[y_i, y_j];
     loss = cross-entropy giữa phân phối đó và softmax(cos(z_i, z_j) / t). -> khoảng cách trong z phản ánh khoảng cách nhãn Bethesda."""
@@ -512,6 +621,7 @@ GROUP_SCHEMES = {"advisor": [["NILM"], ["INFL"], ["ENDO"], ["ASCUS", "LSIL", "AS
                  "lesion": [["NILM", "INFL", "ENDO"], ["ASCUS", "LSIL", "ASCH", "HSIL", "SCC"]]}        # không tổn thương / tổn thương
 
 
+# Gom lớp thành nhóm.
 def group_matrix(scheme):
     """(9, số nhóm + 1): M[c, g] = 1 nếu lớp c thuộc nhóm g; lớp nền (chỉ số 8) là nhóm cuối."""
     gs = GROUP_SCHEMES[scheme]; M = torch.zeros(N_CLS + 1, len(gs) + 1)
@@ -523,6 +633,7 @@ def group_matrix(scheme):
     return M
 
 
+# Loss ở mức nhóm, không thêm head.
 def group_loss(out, y, q, cw, M):
     """Thiết kế 1: KHÔNG thêm head. Cộng xác suất 9 lớp của head phẳng theo nhóm rồi CE mềm ở mức nhóm: q · nhóm GT + (1 - q) · nền; cùng trọng số lớp với CE chính."""
     pos = y >= 0; q = q.float(); yc = y.clamp(min=0); M = M.to(out.device)
@@ -533,6 +644,7 @@ def group_loss(out, y, q, cw, M):
     return (wt * l).sum() / wt.sum()
 
 
+# Tổng hợp loss của một batch.
 def loss_fn(out, od, ob, y, cw, a, q=None):
     pos = y >= 0
     loss = out.new_zeros(())
@@ -559,6 +671,7 @@ def loss_fn(out, od, ob, y, cw, a, q=None):
     return loss
 
 
+# KHỐI ĐÁNH GIÁ: chạy mô hình trên tập giữ lại.
 @torch.no_grad()
 def run_eval(model, loader, dev):
     model.eval(); P, O, Y = [], [], []
@@ -572,6 +685,7 @@ def run_eval(model, loader, dev):
     return np.concatenate(P), np.concatenate(O), np.concatenate(Y)
 
 
+# Tính F1, độ chính xác và AUC phân biệt tế bào / nền.
 def scores(P, O, Y, G=None):
     """F1 trên điểm GT (G >= 0); AUC p_obj: nếu có mẫu dương mềm (G = -2) thì chỉ trên detection thật (G < 0: gần GT vs nền),
     đúng phân bố lúc suy luận."""
@@ -587,6 +701,7 @@ def scores(P, O, Y, G=None):
 
 
 # ---------------- train ----------------
+# Đích thuộc tính CONCH cho head phụ (thí nghiệm).
 def tutor_targets(tab, a):
     """CONCH gia sư: mỗi dòng train -> 39 điểm thuộc tính CONCH (t96_attr.npy) của nút t76/<tutor_save> gần nhất (<= 8 px), chuẩn hoá z; NaN nếu không ghép được.
     Lúc TEST không cần CONCH (chỉ dùng làm nhãn phụ khi train)."""
@@ -602,8 +717,20 @@ def tutor_targets(tab, a):
     return out
 
 
+# KHỐI HUẤN LUYỆN
 def train(a, dev):
+    # Bước 1: đọc cấu hình, lập bảng mẫu, lưu đệm ảnh.
     views = parse_views(a.views); NBRM[0], NBRM[1] = float(a.nbr_mask), int(a.nbr_dilate)
+    SHIFT[0], SHIFT[1] = float(a.shift_px), float(a.shift_rare); PAIR[0], PAIR[1], PAIR[2] = float(a.pair_con), float(a.pair_pos), float(a.pair_nb); PAIR_MASK[0] = a.pair_mask
+    if a.pair_con:
+        assert not a.tutor and not a.semi, "--pair_con chưa hỗ trợ cùng --tutor / --semi"
+        print(f"T158 contrastive cặp điểm (ý thầy): w {a.pair_con} | biên {a.pair_margin} | P(cặp dương) {a.pair_pos} | cặp âm: nhân hàng xóm {a.pair_nb:.0%}, ngoài nhân {1 - a.pair_nb:.0%} | nhân đúng = {'mask NuClick (point prompt) tại điểm GT' if a.pair_mask == 'nuclick' else 'instance CellposeSAM tại điểm GT'}", flush=True)
+        if a.pair_mask == "nuclick":
+            nf = len(list((WORK / "t158_nuclick").glob("*.npz"))) if (WORK / "t158_nuclick").exists() else 0
+            assert nf > 0, "thiếu mask NuClick: chạy src/stage2/t158_nuclick_masks.py --bundle ~/riva/monai_bundles trước"
+            print(f"T158: {nf} file mask NuClick tại điểm GT (<WORK>/t158_nuclick)", flush=True)
+    if SHIFT[0] > 0:
+        print(f"v5': dịch tâm crop GT ngẫu nhiên <= {SHIFT[0]:g} px (lớp hiếm {[CLASSES[c] for c in SHIFT[2]]}: <= {SHIFT[0] * SHIFT[1]:g} px)", flush=True)
     tab = build_table(a)
     if a.limit_images:
         keep = set()
@@ -615,6 +742,12 @@ def train(a, dev):
     for n in tqdm(sorted(tab.image_filename.unique()), desc="cache ảnh gốc", leave=False):
         if not (RAW_DIR / (n + ".npy")).exists():
             raw_image(n)
+    if a.pair_con:                                                         # T158: cache mask CellposeSAM trước (tránh nhiều worker cùng ghi một file)
+        nm = sorted(tab[(tab.fold >= 0) & (tab.label >= 0)].image_filename.unique()); miss = 0
+        for n in tqdm(nm, desc="cache mask nhân", leave=False):
+            miss += int(np.asarray(mask_image(n)).max() == 0)
+        print(f"T158: mask CellposeSAM cho {len(nm)} ảnh train ({miss} ảnh không có mask -> chỉ tạo được cặp âm ngoài nhân)", flush=True)
+    # Bước 2: tính trọng số lấy mẫu cho từng dòng.
     w = np.ones(len(tab))
     if a.bg:                                                               # mỗi lớp: tổng trọng số mẫu mềm = soft_w x tổng trọng số điểm GT
         for c in range(N_CLS):
@@ -646,6 +779,7 @@ def train(a, dev):
         for n in tqdm(sorted(UPOOL.image_filename.unique()), desc="cache ảnh không nhãn", leave=False):
             if not (RAW_DIR / (n + ".npy")).exists():
                 raw_image(n)
+    # Bước 3: nạp UNI2-h + LoRA.
     bb = lora_backbone(a.backbone, dev, a.rank, not a.no_ckpt)
     out_dir = WORK / a.save; out_dir.mkdir(parents=True, exist_ok=True); RES.mkdir(parents=True, exist_ok=True)
     hist, oofs = [], []
@@ -653,6 +787,7 @@ def train(a, dev):
     hold = tab[(tab.fold == -1) & ((tab.label >= 0) | a.bg)]                # val RIVA chính thức: chỉ đo (bg: cả mẫu nền để đo AUC)
     if a.limit_eval:
         hold = hold.sample(min(len(hold), a.limit_eval), random_state=SEED)
+    # Bước 4: train lần lượt 5 fold; mỗi fold giữ lại một phần slide để chấm.
     for f in (a.folds or range(N_FOLDS)):
         tr = tab[(tab.fold >= 0) & (tab.fold != f)]
         va = tab[tab.fold == f]
@@ -663,6 +798,9 @@ def train(a, dev):
         model = MSLoRA(bb, len(views), a.hier, a.neg_ratio > 0 and not a.bg, a.obj_mlp, a.bg, proj_dim=128 if a.supcon else 0).to(dev)
         if TUT is not None:                                                # head phụ đoán thuộc tính CONCH từ z (chỉ khi train)
             model.tut = nn.Linear(model.cls.in_features, TUT.shape[1]).to(dev)
+        if a.pair_con:                                                     # T158: head chiếu cho contrastive cặp điểm (bỏ khi predict)
+            model.pc = nn.Sequential(nn.Linear(model.cls.in_features, 512), nn.GELU(), nn.Linear(512, 128)).to(dev)
+        pst = [0.0, 0.0, 0, 0]                                             # T158: tổng d cặp dương, tổng d cặp âm, số cặp dương, số cặp âm (giữa 2 lần đo)
         Qz = torch.zeros(0, 128, device=dev); Ql = torch.zeros(0, dtype=torch.long, device=dev)   # hàng đợi SupCon
         if a.obj_from:                                                     # nạp model đã train, đóng băng mọi thứ trừ head p_obj
             ck = torch.load(WORK / a.obj_from / f"fold{f}.pt", map_location="cpu", weights_only=False)
@@ -704,10 +842,21 @@ def train(a, dev):
         model.train(); opt.zero_grad(set_to_none=True)
         for i, batch in enumerate(tl, 1):
             nb_ = 3 if TUT is not None else 2
+            if a.pair_con:
+                nv = len(views); xp_, pl = [t.to(dev, non_blocking=True) for t in batch[nv:2 * nv]], batch[2 * nv].to(dev); batch = batch[:nv] + batch[-2:]
             xs, y, q = [t.to(dev, non_blocking=True) for t in batch[:-nb_]], batch[-2].to(dev), batch[-1].to(dev)
             with torch.autocast(dev.type, dtype=AMP_DT, enabled=dev.type == "cuda" and AMP_DT != torch.float32):
                 out, od, ob = model(xs)
             loss = loss_fn(out, od, ob, y, cw, a, q)
+            if a.pair_con and (pl >= 0).any():                             # T158: contrastive (Hadsell 2006) trên embedding UNI2-h: z(q) GT vs z(p) 'kiểu DETR'
+                v = pl >= 0
+                with torch.autocast(dev.type, dtype=AMP_DT, enabled=dev.type == "cuda" and AMP_DT != torch.float32):
+                    zq = model.last_z[v]; zp_ = model.norm(model.encode([x[v] for x in xp_]))
+                ea, ep = F.normalize(model.pc(zq.float()).float(), dim=1), F.normalize(model.pc(zp_.float()).float(), dim=1)
+                dd = (ea - ep).norm(dim=1); lab_p = pl[v].float()
+                loss = loss + a.pair_con * (lab_p * dd ** 2 + (1 - lab_p) * F.relu(a.pair_margin - dd) ** 2).mean()
+                with torch.no_grad():
+                    pst[0] += float((dd * lab_p).sum()); pst[1] += float((dd * (1 - lab_p)).sum()); pst[2] += int(lab_p.sum()); pst[3] += int((1 - lab_p).sum())
             if TUT is not None:                                            # MSE thuộc tính CONCH, bỏ dòng không có mục tiêu
                 T_ = batch[-3].to(dev); mk_ = ~torch.isnan(T_[:, 0])
                 if mk_.any():
@@ -743,6 +892,9 @@ def train(a, dev):
                       f" AUC p_obj {s['auc_obj']:.3f} | VRAM đỉnh {mem:.1f} GB ({time.time() - t0:.0f}s)")
                 if T_semi is not None:
                     print(f"   [semi] {T_semi.report()}", flush=True)
+                if a.pair_con:
+                    print(f"   [contrastive] khoảng cách TB: cặp dương (cùng nhân) {pst[0] / max(pst[2], 1):.3f} ({pst[2]} cặp) | cặp âm (nhân khác / ngoài nhân) {pst[1] / max(pst[3], 1):.3f} ({pst[3]} cặp) | biên {a.pair_margin}", flush=True)
+                    pst[:] = [0.0, 0.0, 0, 0]
                 hist.append(dict(fold=f, step=step, **s)); run = 0.0
                 crit = s["auc_obj"] if a.obj_from else s["macro_f1"] + a.sel_auc * np.nan_to_num(s["auc_obj"])
                 if crit > best:
@@ -762,7 +914,8 @@ def train(a, dev):
         oofs.append(pd.DataFrame(dict(gid=va.gid.to_numpy()[pos], fold=f, label=Y[pos], pred=P[pos].argmax(1), p_obj=O[pos]))
                     .join(pd.DataFrame(P[pos], columns=[f"p_{c}" for c in range(N_CLS)])))
         torch.save(dict(lora=best_state[0], heads=best_state[1], step=best_state[2], macro_f1=best, rank=a.rank, views=a.views, gray_p=a.gray_p, hue=a.hue, ctx_drop=a.ctx_drop, slide_pow=a.slide_pow, supcon=a.supcon, hard_beta=a.hard_beta, stain_p=a.stain_p, stain_mode=a.stain_mode, stain_keep_l=a.stain_keep_l, group_w=a.group_w, group_scheme=a.group_scheme,
-                        hier=a.hier, obj=a.neg_ratio > 0 and not a.bg, obj_mlp=a.obj_mlp, bg=a.bg, nbr_eps=a.nbr_eps, trainval=a.trainval, backbone=a.backbone, nbr_mask=a.nbr_mask, nbr_dilate=a.nbr_dilate), out_dir / f"fold{f}.pt")
+                        hier=a.hier, obj=a.neg_ratio > 0 and not a.bg, obj_mlp=a.obj_mlp, bg=a.bg, nbr_eps=a.nbr_eps, trainval=a.trainval, backbone=a.backbone, nbr_mask=a.nbr_mask, nbr_dilate=a.nbr_dilate, shift_px=a.shift_px, pair_con=a.pair_con, pair_mask=a.pair_mask, pair_margin=a.pair_margin, pair_pos=a.pair_pos), out_dir / f"fold{f}.pt")
+    # Bước 5: lưu lịch sử và kết quả trên các fold giữ lại.
     tag = f"{a.save}_folds{''.join(map(str, a.folds)) or 'all'}"
     pd.DataFrame(hist).to_csv(RES / f"{tag}_history.csv", index=False, float_format="%.4f")
     oof = pd.concat(oofs, ignore_index=True); oof.to_csv(RES / f"{tag}_oof.csv", index=False, float_format="%.4f")
@@ -771,9 +924,9 @@ def train(a, dev):
 
 
 # ---------------- predict ----------------
+# KHỐI DỰ ĐOÁN: chạy các mô hình fold trên danh sách nút, lấy trung bình, ghi CSV.
 @torch.no_grad()
 def predict(a, dev):
-    from graph_data import PRED_DIR
     fids = list(a.folds or range(N_FOLDS))
     cks = [torch.load(WORK / a.save / f"fold{f}.pt", map_location="cpu", weights_only=False) for f in fids]
     c0 = cks[0]; views = parse_views(c0["views"]); NBRM[0], NBRM[1] = float(c0.get("nbr_mask", 0.0)), int(c0.get("nbr_dilate", 2))
@@ -828,6 +981,7 @@ def predict(a, dev):
 
 
 if __name__ == "__main__":
+    # Đọc tham số dòng lệnh.
     ap = argparse.ArgumentParser()
     ap.add_argument("--save", required=True, help="thư mục checkpoint trong RIVA3_WORK (= tên thí nghiệm)")
     ap.add_argument("--views", nargs="+", default=["ctx:256:224", "nuc:64:112"], help="tên:px:đầu_vào (đầu_vào là bội của patch)")
@@ -878,6 +1032,12 @@ if __name__ == "__main__":
     ap.add_argument("--tta_n", type=int, default=8, help="predict --tta: số phép lật / xoay (8 = đủ, 4 = đồng nhất / xoay 180 / lật / lật + xoay 180)")
     ap.add_argument("--nbr_mask", type=float, default=0.0, help="M4: che mềm nhân HÀNG XÓM (mask CellposeSAM) mức BETA (0 = tắt, 1 = thay hẳn bằng màu nền) — cả train lẫn predict")
     ap.add_argument("--nbr_dilate", type=int, default=2, help="M4: giãn mask nhân hàng xóm (px)")
+    ap.add_argument("--shift_px", type=float, default=0.0, help="v5': train: dịch tâm crop điểm GT ngẫu nhiên trong đĩa bán kính R px (0 = tắt), ví dụ 8 (~p75 lệch tâm detector)")
+    ap.add_argument("--shift_rare", type=float, default=1.0, help="v5': nhân bán kính dịch cho lớp hiếm ENDO / ASCUS / ASCH / SCC, ví dụ 1.5")
+    ap.add_argument("--pair_con", type=float, default=0.0, help="T158 (ý thầy, cách B): trọng số contrastive cặp (điểm GT, điểm 'kiểu DETR') trên embedding UNI2-h; dương = trong nhân đúng, âm = nhân khác / ngoài nhân (0 = tắt), ví dụ 0.1")
+    ap.add_argument("--pair_margin", type=float, default=1.0, help="T158: biên khoảng cách cho cặp âm (embedding chuẩn hoá, d ∈ [0, 2])")
+    ap.add_argument("--pair_pos", type=float, default=0.5, help="T158: xác suất lấy cặp dương"); ap.add_argument("--pair_nb", type=float, default=0.7, help="T158: cặp âm lấy ở nhân hàng xóm với xác suất này, còn lại ngoài nhân")
+    ap.add_argument("--pair_mask", default="nuclick", choices=["nuclick", "cellpose"], help="T158: vùng nhân đúng = mask NuClick tại điểm GT (cần t158_nuclick_masks.py) hay instance CellposeSAM")
     ap.add_argument("--ctx_drop", type=float, default=0.0, help="train: xác suất che ngữ cảnh ngẫu nhiên (R 50-90 px, BETA 0.5-1)")
     ap.add_argument("--folds", type=int, nargs="*", default=[]); ap.add_argument("--limit_images", type=int, default=0)
     ap.add_argument("--limit_eval", type=int, default=0); ap.add_argument("--no_ckpt", action="store_true")

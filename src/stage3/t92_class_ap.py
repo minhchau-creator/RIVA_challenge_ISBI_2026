@@ -18,12 +18,14 @@ except ImportError:
     from metrics import RIVA3C_Tester
 
 
+# Tính AP từng lớp bằng bộ chấm chính thức.
 def class_ap(pred, gts):
     r = RIVA3C_Tester.compute_mAP(pred, gts, class_metrics=True)
     ap = dict(zip([int(c) for c in r["classes"].tolist()], [float(v) for v in r["map_per_class"].tolist()]))
     return {"mAP": float(r["map"]), **{c: ap.get(i, float("nan")) for i, c in enumerate(CLASSES)}}
 
 
+# In bảng so sánh AP giữa các bản.
 if __name__ == "__main__":
     dirs = sys.argv[1:] or ["t51_v5_tau1", "t51_t90_flat_all_tau1"]
     gts = pd.read_csv(ANN_DIR / "val.csv")[["image_filename", "x", "y", "width", "height", "class"]]; cols = {}

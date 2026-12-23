@@ -2,6 +2,7 @@
 Tránh phải chạy predict TTA hai lần (một lần theo fold cho t90, một lần gộp cho t51). CPU, ~1 phút.
 Chạy:  python -u src/stage2/t123_avg_folds.py --name MS_bgT
 """
+# THƯ VIỆN
 import argparse
 import sys
 from pathlib import Path
@@ -15,6 +16,7 @@ from config import WORK, N_FOLDS, CLASSES   # noqa: E402
 COLS = [f"logit_{c}" for c in range(len(CLASSES))]
 
 
+# Lấy trung bình xác suất của 5 mô hình fold.
 def main(a):
     S = WORK / "stage4"; dfs = [pd.read_csv(S / f"pred_{a.name}_f{f}.csv") for f in range(N_FOLDS)]
     for d in dfs[1:]:
@@ -28,6 +30,7 @@ def main(a):
     out.to_csv(S / f"pred_{a.name}.csv", index=False, float_format="%.5f"); print(f"-> pred_{a.name}.csv ({len(out)} nút, {len(dfs)} fold)", flush=True)
 
 
+# Đọc tham số dòng lệnh.
 if __name__ == "__main__":
     ap = argparse.ArgumentParser(); ap.add_argument("--name", required=True)
     main(ap.parse_args())

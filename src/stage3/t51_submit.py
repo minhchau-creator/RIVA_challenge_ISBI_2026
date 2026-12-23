@@ -13,6 +13,7 @@ k, α, S, w quét trên val; cấu hình tốt nhất dùng để ghi file nộp
 Chạy:  python src/stage3/t51_submit.py --preds C_s0 [B_s0 ...] [--codino codino8]
 Kết quả: <RIVA3_OUT>/t51_submit/{sweep.csv, best.json, results_val.csv, results.csv, results_test_prelim.csv, results_final.csv}
 """
+# THƯ VIỆN
 import argparse
 from pathlib import Path
 import itertools
@@ -32,6 +33,7 @@ warnings.filterwarnings("ignore", message="Encountered more than 100 detections"
 warnings.filterwarnings("ignore", category=FutureWarning)
 
 
+# Chấm mAP50-95 bằng bộ chấm chính thức.
 def official_map(preds, gts):
     """mAP@[.5:.95] bằng bộ chấm chính thức (riva_metrics)."""
     for p in (METRICS_DIR.parent, METRICS_DIR):
@@ -45,6 +47,7 @@ def official_map(preds, gts):
     return {k: float(res[k]) for k in ("map", "map_50", "map_75")}
 
 
+# Đọc xác suất lớp; nhiều file thì lấy trung bình.
 def load_probs(names):
     dfs = [pd.read_csv(WORK / "stage4" / f"pred_{n}.csv") for n in names]
     base = dfs[0][["node_id", "image_filename", "split", "x", "y", "det_score", "source_gt", "y_label"]].copy()
@@ -65,6 +68,7 @@ def load_probs(names):
     return out, np.mean(P, 0)[keep]
 
 
+# Trộn thêm xác suất từ mô hình LoRA khác (thí nghiệm).
 def lora_mix(base, P, w):
     """(c2) trộn xác suất tầng 4 với xác suất UNI2-h LoRA: (1 - w) · P + w · P_LoRA."""
     PL = base.attrs.get("plora")
@@ -73,6 +77,7 @@ def lora_mix(base, P, w):
     return (1 - w) * P + w * PL
 
 
+# Lấy xác suất lớp từ Co-DINO quanh mỗi tế bào (thí nghiệm).
 def codino_q(base, name):
     """(N, 8) phân phối từ Co-DINO 8 lớp quanh mỗi tế bào; hàng toàn 0 nếu không có detection gần."""
     raw = pd.read_csv(WORK / f"raw_{name}.csv")
@@ -90,6 +95,7 @@ def codino_q(base, name):
     return np.divide(Q, s, out=np.zeros_like(Q), where=s > 0)
 
 
+# BỎ TRÙNG theo lớp: hai khung cùng lớp quá gần nhau thì giữ khung điểm cao.
 def dedup_class(df, px):
     """Gộp trùng trong từng (ảnh, lớp): duyệt conf giảm dần, bỏ mọi dòng CÙNG lớp cách một dòng đã giữ <= px.
     Lớp khác nhau tại cùng vị trí vẫn giữ (top-k). px = 0: không làm gì."""
@@ -107,6 +113,7 @@ def dedup_class(df, px):
     return df[keep]
 
 
+# GỘP các điểm gần nhau thành một nhân và trộn xác suất của chúng.
 def merge_groups(base, px, how="mix"):
     """Gộp trùng không phân lớp trong từng ảnh. Trả chỉ số detection giữ lại và ma trận thưa M (n_giữ, n) sao cho P_gộp = M @ P."""
     from scipy.sparse import csr_matrix
@@ -129,6 +136,7 @@ def merge_groups(base, px, how="mix"):
     return np.array(keep), csr_matrix((vals, (ri, ci)), shape=(len(keep), len(base)))
 
 
+# TẠO DÒNG NỘP: mỗi nhân ghi top-k lớp, điểm = det^alpha x p^gamma, khung 100 px.
 def make_rows(base, P, k, alpha, box, gamma=0.0, dedup=0.0):
     k = min(int(k), P.shape[1]); top = np.argsort(-P, 1)[:, :k]                 # topk > số lớp = lấy mọi lớp
     n = len(base)
@@ -145,6 +153,7 @@ def make_rows(base, P, k, alpha, box, gamma=0.0, dedup=0.0):
     return df.groupby(["image_filename", "class"], sort=False).head(MAX_DET_PER_CLASS).reset_index(drop=True)
 
 
+# Tần suất các lớp trong tập train.
 def class_prior():
     """Tần suất lớp trên GT train (cho chỉnh logit kiểu Menon et al. 2021)."""
     ann = pd.read_csv(ANN_DIR / "train.csv")
@@ -152,6 +161,7 @@ def class_prior():
     return c / c.sum()
 
 
+# Chỉnh logit: nâng điểm lớp hiếm lên theo tần suất lớp.
 def adjust(P, tau=0.0, bias=0.0, bias_cls=None, prior=None):
     """Chỉnh logit SAU KHI TRAIN rồi chuẩn hoá lại: log p'(c) = log p(c) + tau · log prior(c) + bias · [c thuộc bias_cls].
     tau > 0: kéo về tần suất thật của train (hạ lớp hiếm bị đoán quá tay do sampler cân bằng); tau < 0: ngược lại.
@@ -167,6 +177,7 @@ def adjust(P, tau=0.0, bias=0.0, bias_cls=None, prior=None):
     return e / e.sum(1, keepdims=True)
 
 
+# Hiệu chỉnh riêng từng lớp.
 def calibrate(P, cal):
     """Hiệu chỉnh theo lớp của t68: log p' = W ⊙ log p + b, chuẩn hoá lại. cal = None: giữ nguyên."""
     if cal is None:
@@ -176,6 +187,7 @@ def calibrate(P, cal):
     return e / e.sum(1, keepdims=True)
 
 
+# Trộn hai nguồn xác suất 'là tế bào'.
 def with_plab2(df, w):
     """p_tế_bào = plab^(1 - w) · plab2^w (t71). w = 0 hoặc không có plab2: giữ nguyên."""
     if not w or "plab2" not in df:
@@ -185,6 +197,7 @@ def with_plab2(df, w):
     return df
 
 
+# Số mũ gamma riêng cho từng lớp.
 def gamma_vec(gm, gc, gcls):
     """γ cho từng lớp: gm cho mọi lớp, riêng các lớp gcls dùng gc (gc < 0: giữ gm)."""
     g = np.full(N_CLS, float(gm))
@@ -193,6 +206,7 @@ def gamma_vec(gm, gc, gcls):
     return g
 
 
+# Gán mỗi detection cho nhân gần nhất theo mask.
 def assign_nuclei(base, r):
     """Gán mỗi detection cho nhân CellposeSAM gần nhất trong r px (id toàn cục; −1 nếu không có) -> cột nuc_id cho merge_groups (--merge_nuc)."""
     nuc = pd.read_csv(WORK / "nuclei.csv", usecols=["image_filename", "cx", "cy"]); by = {f: g[["cx", "cy"]].to_numpy() for f, g in nuc.groupby("image_filename")}
@@ -205,6 +219,7 @@ def assign_nuclei(base, r):
     return out
 
 
+# Dời tâm khung về giữa khối nhân.
 def snap_to_nuclei(base, px):
     """Dời tâm detection về TÂM KHỐI NHÂN CellposeSAM gần nhất (nhân diện tích bình thường, cách <= px). Các bản trùng của cùng một tế bào
     chụm về cùng một điểm (gộp trùng hiệu quả hơn) và tâm chính xác hơn. Toạ độ hình học (như nuclei.csv của t10)."""
@@ -224,6 +239,7 @@ def snap_to_nuclei(base, px):
     return out
 
 
+# Trộn hai nguồn xác suất.
 def mix(P, Q, w):
     if Q is None or w == 0:
         return P
@@ -232,6 +248,7 @@ def mix(P, Q, w):
     return out
 
 
+# CHƯƠNG TRÌNH CHÍNH: thử tham số trên val rồi áp dụng cho tập test/final.
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("--preds", nargs="+", required=True, help="tên trong stage4/pred_<tên>.csv (nhiều tên = ensemble)")

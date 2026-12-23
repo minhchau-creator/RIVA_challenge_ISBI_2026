@@ -1,49 +1,21 @@
-"""TẦNG 2 · hàm dùng chung: StainNet, UNI2-h, crop 3 cỡ -> token, ảnh xám + FFT, đặc trưng hình thái.
-Mọi crop đi qua extract_patches (tâm thực, dưới pixel, pad trắng) rồi to224 (MỘT hàm resize duy nhất cho train và suy luận).
+"""TẦNG 2 · hàm dùng chung: nạp UNI2-h và đo đặc trưng hình thái của nhân từ mask CellposeSAM.
+(Việc cắt crop 224 nằm ở t62_mslora.make_views.)
 """
+# THƯ VIỆN VÀ HÀM DÙNG CHUNG
 import json
 
 import numpy as np
 import torch
-import torch.nn as nn
-import torch.nn.functional as F
 
-from config import S, UNI2_DIR, STAINNET_CKPT, CROP_NUC, CROP_CELL, CROP_CTX, VIT_IN, GRID, NUC_START_PX, WORK
-from geom import extract_patches, dihedral_tensor
+from config import S, UNI2_DIR, NUC_START_PX, WORK
 
+# Giá trị chuẩn hoá màu kiểu ImageNet, đầu vào của UNI2-h cần đúng thang này.
 MEAN = torch.tensor([0.485, 0.456, 0.406]).view(1, 3, 1, 1)
 STD = torch.tensor([0.229, 0.224, 0.225]).view(1, 3, 1, 1)
-CROPS = (CROP_NUC, CROP_CELL, CROP_CTX)
-
-
-# ---------------- StainNet (chuẩn hoá màu cả ảnh trước khi crop) ----------------
-class StainNet(nn.Module):
-    def __init__(self, n_channel=32):
-        super().__init__()
-        self.rgb_trans = nn.Sequential(nn.Conv2d(3, n_channel, 1), nn.ReLU(True), nn.Conv2d(n_channel, n_channel, 1), nn.ReLU(True),
-                                       nn.Conv2d(n_channel, 3, 1))
-
-    def forward(self, x):
-        return self.rgb_trans(x)
-
-
-_STAIN = None
-
-
-def stainnet_normalize(img, device="cpu"):
-    """uint8 (H, W, 3) -> uint8 (H, W, 3)."""
-    global _STAIN
-    if _STAIN is None:
-        _STAIN = StainNet().eval()
-        _STAIN.load_state_dict(torch.load(STAINNET_CKPT, map_location="cpu"))
-    net = _STAIN.to(device)
-    with torch.no_grad():
-        x = torch.from_numpy(np.array(img)).to(device).float().permute(2, 0, 1)[None] / 255
-        y = (net((x - 0.5) / 0.5) * 0.5 + 0.5).clamp(0, 1)[0].permute(1, 2, 0).cpu().numpy()
-    return (y * 255).round().astype(np.uint8)
 
 
 # ---------------- backbone ----------------
+# KHỐI 1. Nạp mô hình nền UNI2-h (đã học trên ảnh bệnh học) và khoá trọng số, không cho học.
 def load_backbone(name="uni2-h", device="cuda"):
     """uni2-h: UNI2-h (ViT-H/14, 1536 chiều, 8 register token), fp16, đóng băng.
     tiny: ViT nhỏ khởi tạo ngẫu nhiên, CHỈ để chạy thử code trên máy yếu (cùng giao diện)."""
@@ -65,99 +37,64 @@ def load_backbone(name="uni2-h", device="cuda"):
     return m
 
 
-def to224(x):
-    """(N, C, h, w) float trong [0, 1] -> (N, C, 224, 224). DUY NHẤT một cách resize cho mọi crop, mọi bước."""
-    return F.interpolate(x, size=(VIT_IN, VIT_IN), mode="bilinear", antialias=True, align_corners=False)
-
-
-@torch.no_grad()
-def encode(model, x224, valid224, grid=GRID):
-    """x224: (N, 3, 224, 224) [0, 1]; valid224: (N, 1, 224, 224). Trả cls (N, D), tok (N, grid², D), tok_valid (N, grid²) bool."""
-    return encode_tokens(model, x224, valid224, grid)
-
-
-def encode_tokens(model, x224, valid224, grid=GRID):
-    """Như encode nhưng KHÔNG tắt gradient (t34 train LoRA trong UNI2-h)."""
-    dt = next(model.parameters()).dtype
-    x = ((x224 - MEAN.to(x224)) / STD.to(x224)).to(dt)
-    t = model.forward_features(x)                                      # (N, prefix + P, D), đã qua norm cuối
-    npt = model.num_prefix_tokens
-    n = int(round((t.shape[1] - npt) ** 0.5))
-    p = t[:, npt:].reshape(len(x), n, n, -1).permute(0, 3, 1, 2).float()
-    tok = F.adaptive_avg_pool2d(p, grid).flatten(2).transpose(1, 2)    # (N, grid², D)
-    tv = F.adaptive_avg_pool2d(valid224.float(), grid).flatten(1) > 0.5
-    return t[:, 0].float(), tok, tv
-
-
-def crops_224(img_stain, xy, variant=0, device="cpu"):
-    """Ảnh đã StainNet + tâm (toạ độ hình học) -> {cỡ: (x224 (N, 3, 224, 224), valid224 (N, 1, 224, 224))} + crop 128 uint8 (N, 128, 128, 3).
-    Lật/xoay áp lên crop quanh tâm crop (chính xác), TRƯỚC khi resize."""
-    out, raw128 = {}, None
-    for c in CROPS:
-        p, v = extract_patches(img_stain, xy, c, fill=255.0, device=device)
-        if variant:
-            p, v = dihedral_tensor(p, variant), dihedral_tensor(v, variant)
-        if c == CROP_CELL:
-            raw128 = p.round().clamp(0, 255).to(torch.uint8).permute(0, 2, 3, 1).cpu().numpy()
-        out[c] = (to224(p / 255.0), to224(v))
-    return out, raw128
-
-
-@torch.no_grad()
-def tokens_for(model, img_stain, xy, variant=0, device="cuda", bs=64):
-    """Mọi tế bào của 1 ảnh -> dict: tok_n/tok_c/tok_x (N, G², D) fp16, val_n/val_c/val_x (N, G²), cls (N, D) fp16, crop128 uint8."""
-    res = {k: [] for k in ("tok_n", "tok_c", "tok_x", "val_n", "val_c", "val_x", "cls", "crop128")}
-    for i in range(0, len(xy), bs):
-        cr, raw = crops_224(img_stain, xy[i:i + bs], variant, device)
-        for c, kt, kv in ((CROP_NUC, "tok_n", "val_n"), (CROP_CELL, "tok_c", "val_c"), (CROP_CTX, "tok_x", "val_x")):
-            cls, tok, tv = encode(model, *cr[c])
-            res[kt].append(tok.half().cpu().numpy()); res[kv].append(tv.cpu().numpy())
-            if c == CROP_CELL:
-                res["cls"].append(cls.half().cpu().numpy())
-        res["crop128"].append(raw)
-    return {k: np.concatenate(v) for k, v in res.items()}
-
-
-# ---------------- ảnh xám + FFT (đầu vào ResNet-18) ----------------
-def gray_fft(crop128):
-    """crop128: uint8 tensor (B, 128, 128, 3) -> (B, 2, 128, 128) float: [ảnh xám chuẩn hoá, log|FFT| chuẩn hoá] (theo từng mẫu)."""
-    x = crop128.float().permute(0, 3, 1, 2) / 255.0
-    g = (0.299 * x[:, 0] + 0.587 * x[:, 1] + 0.114 * x[:, 2])
-    g = g - g.mean((1, 2), keepdim=True)
-    f = torch.log1p(torch.fft.fftshift(torch.fft.fft2(g).abs(), dim=(-2, -1)))
-    z = lambda t: (t - t.mean((1, 2), keepdim=True)) / (t.std((1, 2), keepdim=True) + 1e-6)
-    return torch.stack([z(g), z(f)], 1)
-
-
 # ---------------- đặc trưng hình thái (mask CellposeSAM) ----------------
+# KHỐI 2. Đo hình thái nhân từ mask: to nhỏ, tròn méo, bờ có gồ ghề không.
 MORPH_COLS = ["log_area", "circularity", "solidity", "eccentricity", "log_perimeter", "dist_centroid"]
 MORPH_DIM = len(MORPH_COLS) + 1                                         # + cờ có mask
 
 
-def morph_raw(xy, m, nuc_img):
-    """Mỗi tâm: nhân chứa điểm (mask instance tại pixel đó) hoặc tâm khối gần nhất <= 10 px. Trả (N, 6) và cờ has_mask (N,)."""
-    out = np.zeros((len(xy), len(MORPH_COLS)), np.float32); has = np.zeros(len(xy), bool)
-    if m is None or nuc_img is None or len(nuc_img) == 0 or len(xy) == 0:
-        return out, has
-    t = nuc_img.set_index("nuc_id")
-    C = t[["cx", "cy"]].to_numpy()
-    ids = m[np.clip(np.floor(xy[:, 1]).astype(int), 0, S - 1), np.clip(np.floor(xy[:, 0]).astype(int), 0, S - 1)]
-    for k, i in enumerate(ids):
-        if not (i > 0 and i in t.index):
-            d = np.hypot(C[:, 0] - xy[k, 0], C[:, 1] - xy[k, 1]); j = int(np.argmin(d))
-            if d[j] > NUC_START_PX:
-                continue
-            i = t.index[j]
-        r = t.loc[i]
-        out[k] = (np.log(r.area), r.circularity, r.solidity, r.eccentricity, np.log(max(r.perimeter, 1.0)),
-                  np.hypot(r.cx - xy[k, 0], r.cy - xy[k, 1]) / 10.0)
-        has[k] = True
-    return out, has
+# Đo 6 số hình thái cho mỗi nút. Nút nào không tìm được nhân trong mask thì has_mask = False và 6 số đo để 0.
+def morph_raw(node_xy, mask, image_nuclei):
+    """node_xy: (số nút, 2) toạ độ x, y của các nút trong một ảnh.
+    mask: ảnh 1024 x 1024 của CellposeSAM, mỗi pixel ghi số thứ tự nhân (0 là nền).
+    image_nuclei: bảng số đo của các nhân trong ảnh đó (các cột nuc_id, area, cx, cy, perimeter, ...).
+    Với mỗi nút, nhân của nó là nhân phủ pixel tại vị trí nút; nếu nút rơi ra nền thì lấy nhân có trọng tâm gần nhất,
+    nhưng chỉ nhận khi cách không quá NUC_START_PX (10 px).
+    Trả về (measurements, has_mask): measurements có shape (số nút, 6), has_mask có shape (số nút,)."""
+    number_of_nodes = len(node_xy)
+    measurements = np.zeros((number_of_nodes, len(MORPH_COLS)), np.float32)
+    has_mask = np.zeros(number_of_nodes, bool)
+    if mask is None or image_nuclei is None or len(image_nuclei) == 0 or number_of_nodes == 0:
+        return measurements, has_mask
+
+    nuclei = image_nuclei.set_index("nuc_id")                      # tra số đo của nhân theo nuc_id
+    centroids = nuclei[["cx", "cy"]].to_numpy()
+
+    # Số thứ tự nhân tại pixel của mỗi nút (mask được tra theo [hàng = y, cột = x]; kẹp để không vượt ngoài ảnh).
+    pixel_x = np.clip(np.floor(node_xy[:, 0]).astype(int), 0, S - 1)
+    pixel_y = np.clip(np.floor(node_xy[:, 1]).astype(int), 0, S - 1)
+    nucleus_ids = mask[pixel_y, pixel_x]
+
+    for node_index, nucleus_id in enumerate(nucleus_ids):
+        node_x, node_y = node_xy[node_index]
+
+        # Nút rơi ra nền (hoặc nhân không có trong bảng): tìm nhân có trọng tâm gần nhất.
+        if not (nucleus_id > 0 and nucleus_id in nuclei.index):
+            distances = np.hypot(centroids[:, 0] - node_x, centroids[:, 1] - node_y)
+            nearest = int(np.argmin(distances))
+            if distances[nearest] > NUC_START_PX:
+                continue                                           # không có nhân nào đủ gần: bỏ nút này
+            nucleus_id = nuclei.index[nearest]
+
+        nucleus = nuclei.loc[nucleus_id]
+        distance_to_centroid = np.hypot(nucleus.cx - node_x, nucleus.cy - node_y)
+        measurements[node_index] = (
+            np.log(nucleus.area),                                  # log diện tích
+            nucleus.circularity,                                   # độ tròn
+            nucleus.solidity,                                      # độ đặc
+            nucleus.eccentricity,                                  # độ lệch tâm
+            np.log(max(nucleus.perimeter, 1.0)),                   # log chu vi
+            distance_to_centroid / 10.0,                           # khoảng cách từ nút đến trọng tâm nhân, chia 10 cho cùng thang
+        )
+        has_mask[node_index] = True
+
+    return measurements, has_mask
 
 
 MORPH_STATS = WORK / "morph_stats.json"
 
 
+# Đưa các số đo về cùng thang (trừ trung bình, chia độ lệch chuẩn) để mạng học được.
 def morph_features(raw, has):
     """Chuẩn hoá z-score theo thống kê train (morph_stats.json) + cờ; tế bào không ghép được mask -> 0 và cờ = 0."""
     st = json.loads(MORPH_STATS.read_text())

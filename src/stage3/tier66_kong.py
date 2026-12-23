@@ -1,6 +1,7 @@
 """Tier66: 66 local stain / texture descriptors around a point (no mask needed).
 COPIED VERBATIM from the Center-DETR post-processing of team Yan Kong (RIVA Track A), src/stage1/co-detr/tier66.py — credit them.
-Used by t134_objectness.py only. xy = image pixel coordinates (geometry)."""
+Dùng bởi t156_advisor.py (prep) và t167_model.py. xy = image pixel coordinates (geometry)."""
+# 66 số mô tả màu và kết cấu quanh một điểm, chép từ code của đội Yan Kong (ghi công).
 import numpy as np
 from scipy.ndimage import gaussian_filter, laplace
 h_vector = np.asarray([0.65, 0.704, 0.286], dtype=np.float32)
@@ -37,6 +38,7 @@ names66 = tuple((f'{c}_{stat}{r}' for c in fields for r in radii for stat in ('c
 )
 
 
+# Tính các bản đồ màu.
 def color_maps(image):
     od = od_lut[image]
     h = np.clip(od @ h_vector / 2, 0, 2)
@@ -47,6 +49,7 @@ def color_maps(image):
     )
 
 
+# Danh sách toạ độ trong vùng tròn.
 def support(lo, hi, strict=False):
     y, x = np.mgrid[-hi:hi + 1, -hi:hi + 1]
     d = x * x + y * y
@@ -54,6 +57,7 @@ def support(lo, hi, strict=False):
     return (x[m], y[m])
 
 
+# Lấy giá trị trong vùng.
 def gather(m, xy, region):
     dx, dy = region
     x = xy[:, 0, None] + dx
@@ -64,6 +68,7 @@ def gather(m, xy, region):
     return (z, valid)
 
 
+# Trung bình, độ lệch chuẩn... của vùng.
 def stats(m, xy, region):
     z, v = gather(m, xy, region)
     if z.ndim == 3:
@@ -75,12 +80,14 @@ def stats(m, xy, region):
     return (mean, std)
 
 
+# Độ hỗn loạn của vùng.
 def entropy(z, bins, limits):
     hist = np.histogram(z, bins=bins, range=limits)[0]
     p = hist[hist > 0] / hist.sum()
     return -(p * np.log(p)).sum()
 
 
+# Các đặc trưng mở rộng.
 def expanded(maps, xy):
     h = maps[:, :, 0]
     gy, gx = np.gradient(h)
@@ -169,10 +176,12 @@ def expanded(maps, xy):
     return np.column_stack((multi, np.asarray(out))).astype(np.float32)
 
 
+# Làm tròn toạ độ về trong ảnh.
 def anchor(image, xy):
     return np.rint(xy).astype(int).clip([0, 0], [image.shape[1] - 1, image.shape[0] - 1])
 
 
+# Hàm chính: trả đúng 66 số cho mỗi điểm.
 def scalar_features(image, xy, keys=(66,)):
     if tuple(keys) != (66,):
         raise ValueError('Only Tier66 is supported')

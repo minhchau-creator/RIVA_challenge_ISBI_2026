@@ -7,6 +7,7 @@ from pathlib import Path
 
 from huggingface_hub import hf_hub_download
 
+# Chỉ tải khi chưa có file trọng số.
 d = Path(os.environ["RIVA_UNI2_DIR"]); d.mkdir(parents=True, exist_ok=True)
 if (d / "pytorch_model.bin").exists():
     print("[uni2] đã có", d / "pytorch_model.bin")

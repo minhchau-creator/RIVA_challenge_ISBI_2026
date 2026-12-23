@@ -1,6 +1,6 @@
-"""So detector bằng ĐIỂM TẾ BÀO không phân lớp trên VAL: AP không phân lớp (bộ chấm chính thức, mọi điểm cùng lớp 0, box 100, 100 điểm / ảnh)
-+ recall@15 px (mọi lớp và từng lớp GT) + số điểm / ảnh. Đầu vào: <WORK>/raw_<tên>.csv (toạ độ HÌNH HỌC, cột score) từ codetr_points.py.
-Chạy:  python -u src/stage1/co-detr/eval_points.py --names codetr top1
+"""Chấm riêng detector trên val, không xét lớp: AP không phân lớp (bộ chấm chính thức) và recall@15 px.
+Vào:  <WORK>/raw_<name>.csv do codetr_points.py ghi (toạ độ hình học, cột score) và annotations/val.csv.
+Chạy: python -u src/stage1/co-detr/eval_points.py --names top1
 """
 import argparse
 import sys
@@ -8,38 +8,43 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
-from scipy.spatial import cKDTree
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2])); sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "stage3"))
-from config import WORK, ANN_DIR, CLASSES, to_label   # noqa: E402
-from t51_submit import official_map   # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))                # src: config.py
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "stage3"))     # src/stage3: t51_submit.py (bộ chấm)
 
 
-def main(a):
-    gt = pd.read_csv(ANN_DIR / "val.csv"); imgs = set(gt.image_filename); rows = []
-    g0 = gt[["image_filename", "x", "y", "width", "height"]].assign(**{"class": 0})
-    for nm in a.names:
-        f = WORK / f"raw_{nm}.csv"; fn = WORK / f"nodes_{nm}.csv"
-        if f.exists():
-            p = pd.read_csv(f)
-        elif fn.exists():                                                  # không có raw: lấy điểm từ nodes_<tên>.csv (bỏ GT thêm vào)
-            p = pd.read_csv(fn); p = p[p.get("source", "") != "gt_added"].rename(columns={"det_score": "score"}); print(f"[{nm}] dùng {fn.name}", flush=True)
-        else:
-            print(f"[{nm}] không có raw_{nm}.csv / nodes_{nm}.csv, bỏ qua", flush=True); continue
-        p = p[p.image_filename.isin(imgs)].reset_index(drop=True)
-        lab = to_label(p[["x", "y"]].to_numpy(float)); p["x"], p["y"] = lab[:, 0], lab[:, 1]
-        top = p.sort_values("score", ascending=False).groupby("image_filename").head(100)
-        pr = top[["image_filename", "x", "y"]].assign(width=100.0, height=100.0, conf=top.score.to_numpy(), **{"class": 0})
-        m = official_map(pr, g0); r = {"detector": nm, "diem_anh": len(p) / max(p.image_filename.nunique(), 1), "AP_khong_lop": m["map"], "AP50": m["map_50"], "AP75": m["map_75"]}
-        hit = np.zeros(len(gt), bool)
-        for img, idx in gt.groupby("image_filename").indices.items():
-            q = p[p.image_filename == img]
-            if len(q):
-                d, _ = cKDTree(q[["x", "y"]].to_numpy()).query(gt.iloc[idx][["x", "y"]].to_numpy()); hit[idx] = d <= 15
-        r["rec15"] = hit.mean(); r.update({f"rec15_{c}": hit[gt["class"].to_numpy() == i].mean() for i, c in enumerate(CLASSES)})
-        rows.append(r); print(f"[{nm}] AP không lớp {m['map']:.4f} | rec15 {hit.mean():.3f} | {r['diem_anh']:.0f} điểm / ảnh", flush=True)
-    pd.set_option("display.width", 250); print("\n" + pd.DataFrame(rows).round(4).to_string(index=False), flush=True)
+# Chấm riêng detector trên val, không xét lớp: AP (bộ chấm chính thức) và recall@15 px.
+def evaluate(names):
+    from scipy.spatial import cKDTree
+    from config import WORK, ANN_DIR, to_label
+    from t51_submit import official_map
+
+    truth = pd.read_csv(ANN_DIR / "val.csv")
+    truth_one_class = truth[["image_filename", "x", "y", "width", "height"]].assign(**{"class": 0})
+
+    for name in names:
+        points = pd.read_csv(WORK / f"raw_{name}.csv")
+        points = points[points.image_filename.isin(truth.image_filename)].copy()
+        points[["x", "y"]] = to_label(points[["x", "y"]].to_numpy())   # về toạ độ nhãn để so với GT
+
+        # AP: mỗi ảnh lấy 100 điểm cao nhất, coi là box 100 x 100 cùng lớp 0.
+        top100 = points.sort_values("score", ascending=False).groupby("image_filename").head(100)
+        predictions = top100[["image_filename", "x", "y"]].assign(width=100.0, height=100.0, conf=top100.score, **{"class": 0})
+        average_precision = official_map(predictions, truth_one_class)["map"]
+
+        # recall@15: bao nhiêu nhân GT có một điểm dự đoán cách không quá 15 px.
+        hits = 0
+        for image_name, nuclei in truth.groupby("image_filename"):
+            tree = cKDTree(points[points.image_filename == image_name][["x", "y"]].to_numpy())
+            distances, _ = tree.query(nuclei[["x", "y"]].to_numpy())
+            hits += (distances <= 15).sum()
+        recall = hits / len(truth)
+
+        print(f"[{name}] AP không phân lớp {average_precision:.4f} | recall@15 {recall:.3f}", flush=True)
 
 
+# Đọc tham số dòng lệnh.
 if __name__ == "__main__":
-    ap = argparse.ArgumentParser(); ap.add_argument("--names", nargs="+", default=["codetr", "top1"]); main(ap.parse_args())
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--names", nargs="+", default=["top1"])
+    evaluate(parser.parse_args().names)

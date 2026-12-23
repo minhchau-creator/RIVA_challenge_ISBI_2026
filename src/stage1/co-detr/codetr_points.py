@@ -1,7 +1,7 @@
-"""Chuyển box theo lớp của Center-DETR -> ĐIỂM TẾ BÀO không phân lớp (thay RT-DETR, KHÔNG trộn xác suất lớp của họ vào phân loại):
-gộp các box (mọi lớp < --ncls) có tâm cách nhau <= --r px (duyệt theo conf giảm dần), tâm = TB có trọng số conf, det = conf LỚN NHẤT trong cụm
-('đây là một tế bào được gán nhãn'). Đổi toạ độ nhãn -> hình học. Ghi <WORK>/raw_<name>.csv (cho t113) và <WORK>/cells_<name>.csv (cho t18).
-Chạy (env ai4cytology):  python -u src/stage1/co-detr/codetr_points.py --inp logs/codetr_raw_val.csv --name codetr_val
+"""Gộp box theo lớp của Co-DETR top 1 thành ĐIỂM TẾ BÀO (mỗi nhân một điểm, không phân lớp).
+Vào:  top1_raw.csv do infer_codetr.py ghi (image_filename,x,y,conf,class; toạ độ nhãn).
+Ra:   <WORK>/raw_<name>.csv (cột score, cho eval_points.py) và <WORK>/cells_<name>.csv (cột det_score, cho t18_match_nodes.py); toạ độ hình học.
+Chạy: python -u src/stage1/co-detr/codetr_points.py --inp top1_raw.csv --name top1
 """
 import argparse
 import sys
@@ -9,33 +9,49 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
-from scipy.spatial import cKDTree
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))   # src (config.py)
-from config import WORK, to_geom   # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))   # src: config.py
 
 
-def main(a):
-    d = pd.read_csv(a.inp); d = d[d["class"] < a.ncls].reset_index(drop=True); rows = []
-    if not len(d):
-        raise SystemExit(f"[pts] {a.inp} không có box nào (bước suy luận Co-DETR lỗi?) -> dừng")
-    print(f"[pts] {len(d)} box, {d.image_filename.nunique()} ảnh | box / lớp: {d['class'].value_counts().sort_index().to_dict()}", flush=True)
-    for f, g in d.groupby("image_filename"):
-        g = g.sort_values("conf", ascending=False); xy = g[["x", "y"]].to_numpy(float); s = g.conf.to_numpy(float)
-        tr = cKDTree(xy); alive = np.ones(len(g), bool)
-        for i in range(len(g)):
-            if not alive[i]:
+# Gộp các box của mọi lớp thành MỘT điểm cho mỗi nhân, rồi ghi raw_<name>.csv và cells_<name>.csv (toạ độ hình học).
+# Cách gộp: xét box điểm cao trước; mọi box chưa gộp nằm trong merge_radius px quanh nó thì gộp thành một cụm.
+# Điểm của cụm: tâm = trung bình tâm các box (trọng số conf), score = conf lớn nhất.
+def boxes_to_points(boxes_path, name, merge_radius, max_points):
+    from scipy.spatial import cKDTree
+    from config import WORK, to_geom
+
+    boxes = pd.read_csv(boxes_path)
+    rows = []
+    for image_name, image_boxes in boxes.groupby("image_filename"):
+        image_boxes = image_boxes.sort_values("conf", ascending=False)
+        xy = image_boxes[["x", "y"]].to_numpy()
+        conf = image_boxes["conf"].to_numpy()
+        tree = cKDTree(xy)
+        merged = np.zeros(len(xy), dtype=bool)                     # True = box đã thuộc một cụm
+
+        for i in range(len(xy)):
+            if merged[i]:
                 continue
-            nb = [j for j in tr.query_ball_point(xy[i], a.r) if alive[j]]; alive[nb] = False; w = s[nb]
-            rows.append((f, *(w @ xy[nb] / w.sum()), s[i]))
-    p = pd.DataFrame(rows, columns=["image_filename", "x", "y", "score"]); g = to_geom(p[["x", "y"]].to_numpy()); p["x"], p["y"] = g[:, 0], g[:, 1]
-    p = p.sort_values(["image_filename", "score"], ascending=[True, False]).groupby("image_filename").head(a.max_pts).reset_index(drop=True)
-    p.to_csv(WORK / f"raw_{a.name}.csv", index=False, float_format="%.6f")
-    p.rename(columns={"score": "det_score"}).to_csv(WORK / f"cells_{a.name}.csv", index=False, float_format="%.6f")
-    print(f"-> raw_{a.name}.csv / cells_{a.name}.csv: {len(p)} điểm ({len(p) / p.image_filename.nunique():.0f} / ảnh), det trung vị {p.score.median():.4f}", flush=True)
+            cluster = [j for j in tree.query_ball_point(xy[i], merge_radius) if not merged[j]]
+            merged[cluster] = True
+            x, y = conf[cluster] @ xy[cluster] / conf[cluster].sum()
+            rows.append((image_name, x, y, conf[i]))
+
+    points = pd.DataFrame(rows, columns=["image_filename", "x", "y", "score"])
+    points[["x", "y"]] = to_geom(points[["x", "y"]].to_numpy())
+    points = points.sort_values(["image_filename", "score"], ascending=[True, False])
+    points = points.groupby("image_filename").head(max_points)     # giữ max_points điểm cao nhất mỗi ảnh
+    points.to_csv(WORK / f"raw_{name}.csv", index=False, float_format="%.6f")
+    points.rename(columns={"score": "det_score"}).to_csv(WORK / f"cells_{name}.csv", index=False, float_format="%.6f")
+    print(f"-> raw_{name}.csv, cells_{name}.csv: {len(points)} điểm", flush=True)
 
 
+# Đọc tham số dòng lệnh.
 if __name__ == "__main__":
-    ap = argparse.ArgumentParser(); ap.add_argument("--inp", required=True); ap.add_argument("--name", required=True)
-    ap.add_argument("--ncls", type=int, default=8); ap.add_argument("--r", type=float, default=8.0); ap.add_argument("--max_pts", type=int, default=500)
-    main(ap.parse_args())
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--inp", required=True, help="file box theo lớp (top1_raw.csv)")
+    parser.add_argument("--name", required=True, help="tên detector: ra raw_<name>.csv và cells_<name>.csv trong WORK")
+    parser.add_argument("--r", type=float, default=8.0, help="gộp box có tâm cách nhau <= số px này")
+    parser.add_argument("--max_pts", type=int, default=500, help="số điểm tối đa mỗi ảnh")
+    args = parser.parse_args()
+    boxes_to_points(args.inp, args.name, args.r, args.max_pts)

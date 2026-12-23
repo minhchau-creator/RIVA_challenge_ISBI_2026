@@ -6,6 +6,7 @@
 Đường dẫn dò sai -> ép bằng tham số, ví dụ:  python src/kaggle_setup.py --final_dir /kaggle/input/riva-final/test
 Chạy (ô notebook, từ gốc repo):  !python src/kaggle_setup.py          (dữ liệu cuộc thi tải bằng kaggle API vào /kaggle/tmp/riva hoặc gắn qua Add Input)
 """
+# THƯ VIỆN
 import argparse
 import importlib.util
 import os
@@ -14,14 +15,17 @@ import subprocess
 import sys
 from pathlib import Path
 
+# Thư mục của Kaggle: input chỉ đọc, working ghi được.
 INP, WORKING = Path("/kaggle/input"), Path("/kaggle/working")   # đổi được bằng --input / --working (chạy thử ngoài Kaggle)
 SRC = Path(__file__).resolve().parent
 
 
+# Đếm số ảnh png trong một thư mục.
 def pngs(d):
     return len(list(d.glob("*.png"))) if d.is_dir() else 0
 
 
+# Duyệt mọi thư mục con.
 def walk(roots):
     """Mọi thư mục dưới các gốc (đi theo cả symlink)."""
     for r in roots:
@@ -29,6 +33,7 @@ def walk(roots):
             yield Path(dp), fn
 
 
+# Tự dò xem nhãn, ảnh, ảnh final và kết quả trung gian nằm ở đâu.
 def find(a):
     roots = [Path(r) for r in a.data_roots if Path(r).exists()]
     dirs = []
@@ -49,6 +54,7 @@ def find(a):
     return ann, img, final, art
 
 
+# Luồng chính: dò dữ liệu -> chép kết quả trung gian -> ghi riva_env.sh -> cài thư viện thiếu.
 def main(a):
     global INP, WORKING
     INP, WORKING = Path(a.input), Path(a.working)
@@ -106,9 +112,10 @@ export RIVA_CONDA_ENV=none
     pkgs = {"torchmetrics": "torchmetrics", "pycocotools": "pycocotools", "timm": "timm", "skimage": "scikit-image"}
     if need:
         subprocess.run([sys.executable, "-m", "pip", "install", "-q", *[pkgs[m] for m in need]], check=False)
-    print("[kaggle] xong. Kiểm tra: !bash src/stage0/stage0_prepare.sh && bash src/stage3/stage3_postprocess.sh", flush=True)
+    print("[kaggle] xong. Kiểm tra: !bash src/stage0/stage0_prepare.sh && bash src/stage3/stage3_e2e_submit.sh", flush=True)
 
 
+# Đọc tham số dòng lệnh.
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     for k in ("ann_dir", "img_dir", "final_dir", "artifacts"):

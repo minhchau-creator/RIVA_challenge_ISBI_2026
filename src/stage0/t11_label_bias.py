@@ -6,6 +6,7 @@ In thêm b đo trên val để kiểm tra độ ổn định, và b theo từng 
 Chạy:  python src/stage0/t11_label_bias.py            (cần nuclei.csv của t10)
 Kết quả: <RIVA3_WORK>/label_bias.json  {bx, by, ...}
 """
+# THƯ VIỆN
 import json
 
 import numpy as np
@@ -13,9 +14,11 @@ import pandas as pd
 
 from config import WORK, BIAS_FILE, load_annotations, load_mask
 
+# Nhãn cách tâm nhân quá 10 px thì coi là ghép sai, bỏ qua.
 MAX_D = 10.0
 
 
+# Với mỗi nhãn, tính nó lệch tâm nhân bao nhiêu (dx, dy).
 def offsets(ann, nuc, area_rng):
     rows = []
     by_img = dict(tuple(nuc.groupby("image_filename")))
@@ -37,6 +40,7 @@ def offsets(ann, nuc, area_rng):
     return pd.DataFrame(rows, columns=["image_filename", "label", "dx", "dy"])
 
 
+# Tóm tắt: trung bình, trung vị và khoảng tin cậy của độ lệch.
 def summary(d):
     n = len(d)
     return dict(n=n, bx=float(d.dx.mean()), by=float(d.dy.mean()),
@@ -44,6 +48,7 @@ def summary(d):
                 med_x=float(d.dx.median()), med_y=float(d.dy.median()))
 
 
+# CHƯƠNG TRÌNH CHÍNH: đo trên train (để dùng) và val (để kiểm tra), rồi lưu label_bias.json.
 if __name__ == "__main__":
     nuc = pd.read_csv(WORK / "nuclei.csv")
     area_rng = json.loads((WORK / "nuclei_area_range.json").read_text())
