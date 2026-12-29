@@ -1,0 +1,3 @@
+model,pred,recall_det,acc,macro_F1,acc_nhom_lanh_vs_batthuong,bat_thuong_thanh_lanh,lanh_thanh_bat_thuong
+v5 (UNI2-h + LoRA),MS_bgT1,0.9452,0.5657,0.3844,0.8300,0.2544,0.1313
+v6 (LightGBM 5 seed) = bản 0.19864,MS_bgT1_t90_flat_allR_lgbmT1_mean,0.9452,0.5937,0.3541,0.8241,0.4173,0.0651

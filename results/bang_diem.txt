@@ -1,0 +1,133 @@
+==============================================================================
+ver8 - Co-DETR của đội top 1 và chấm lại tính đối tượng
+==============================================================================
+Tên cũ       : v6 + Co-DETR top 1 + T134
+mAP50-95 final: 0,19864
+mAP50-95 val  : 0,2465 (không độc lập: mô hình tính đối tượng học trên nút val)
+Ảnh kiến trúc : kien_truc.png
+
+
+1. THAY ĐỔI SO VỚI ver7
+------------------------------------------------------------------------------
+  - ĐỔI Co-DETR của Kong thành Co-DETR của đội top 1 track A, chỉ học trên tập train (ghi công tác giả).
+  - THÊM mô hình tính đối tượng (LightGBM trên đặc trưng Tier66 và ngữ cảnh ảnh): xác suất nút là nhân có nhãn.
+  - THÊM chấm lại điểm: det_mới = căn(det x s).
+
+2. KIẾN TRÚC
+------------------------------------------------------------------------------
+  1. Co-DETR top 1 đóng băng, gộp thành nút, bỏ nhãn lớp của nó.
+  2. Vùng cắt 224 px; UNI2-h + LoRA; head v5; head cây LightGBM 5 seed.
+  3. Mô hình tính đối tượng cho s, trộn với điểm phát hiện.
+  4. conf với alpha = 1,25 và gamma = 0,5; top-8 lớp; loại trùng 8 px.
+
+3. KẾT QUẢ (tập val: 131 ảnh, 2.682 nhân; final: điểm Kaggle)
+------------------------------------------------------------------------------
+  Bản                                 Val mAP50-95  Val AP50  Val AP75  Final (Kaggle)
+  ------------------------------------------------------------------------------------
+  Chưa có tính đối tượng              0,2378        0,3259    0,2820    0,19125
+  ver8 (có tính đối tượng)            0,2465        0,3387    0,2918    0,19864
+  ver8 + chuẩn hóa theo lớp cao nhất  -             -         -         0,20663
+  Co-DETR chạy một mình (đầu ra gốc)  0,2440        -         -         0,20934
+  Co-DETR gộp thành nút (w = 0)       0,2447        0,3383    0,2898    0,20919
+
+  AP50-95 từng lớp (val), đo ở bản CHƯA có tính đối tượng để val còn độc lập
+
+  Lớp               Số nhân  AP50-95    AP50    AP75
+  --------------------------------------------------
+  NILM                  773   0,5927  0,7619  0,7015
+  ENDO                  135   0,3490  0,5229  0,4077
+  INFL                  902   0,3628  0,4913  0,4384
+  ASC-US                 37   0,0148  0,0234  0,0164
+  LSIL                  318   0,2560  0,3762  0,3030
+  HSIL                  241   0,1311  0,1766  0,1580
+  ASC-H                  56   0,0946  0,1162  0,1090
+  SCC                   220   0,1012  0,1388  0,1221
+  Trung bình (mAP)     2682   0,2378  0,3259  0,2820
+
+  Confusion matrix (hàng = nhãn thật, cột = dự đoán). Trên các nút đã khớp với một nhân có nhãn, 8 lớp, lấy lớp có xác suất cao nhất. Mô hình tính đối tượng không đổi nhãn lớp nên không ảnh hưởng ma trận này
+
+  thật \ đoán  NILM  ENDO  INFL  ASC-US  LSIL  HSIL  ASC-H  SCC
+  -------------------------------------------------------------
+  NILM          511     0   239       0     2     0      0    3
+  ENDO            0    11    24       0     9    38      0   31
+  INFL          147     0   692       0    15     6      0    9
+  ASC-US          5     0    26       0     3     2      0    0
+  LSIL            5     0   169       0    85    14      0   19
+  HSIL            0     2    79       0    17    47      0   87
+  ASC-H           3     0    28       0     2    16      0    2
+  SCC             0     0    16       0     1    11      0  159
+
+  Precision / Recall / F1 tính từ 8 cột lớp của confusion matrix trên
+
+  Lớp                       Precision  Recall  F1 (= Dice)
+  --------------------------------------------------------
+  NILM                         0,7615  0,6768       0,7167
+  ENDO                         0,8462  0,0973       0,1746
+  INFL                         0,5436  0,7963       0,6461
+  ASC-US                       0,0000  0,0000       0,0000
+  LSIL                         0,6343  0,2911       0,3991
+  HSIL                         0,3507  0,2026       0,2568
+  ASC-H                        0,0000  0,0000       0,0000
+  SCC                          0,5129  0,8503       0,6398
+  Trung bình 8 lớp (macro)     0,4562  0,3643       0,3541
+
+  Độ chính xác (accuracy) 8 lớp: 0,5937 trên 2535 nút có nhãn
+
+  Hai mục dưới đo ở bản chưa có tính đối tượng.
+
+  Toàn tuyến (phát hiện + phân loại; đúng khi cùng lớp và IoU >= 0,5; lấy ngưỡng điểm cho F1 cao nhất trên val)
+
+  Lớp                       Precision  Recall  F1 (= Dice)
+  --------------------------------------------------------
+  NILM                         0,5913  0,8047       0,6816
+  ENDO                         0,8462  0,0815       0,1486
+  INFL                         0,4162  0,7328       0,5309
+  ASC-US                       0,0000  0,0000       0,0000
+  LSIL                         0,5417  0,3270       0,4078
+  HSIL                         0,2500  0,1162       0,1586
+  ASC-H                        0,0000  0,0000       0,0000
+  SCC                          0,2099  0,1545       0,1780
+  Trung bình 8 lớp (macro)     0,3569  0,2771       0,2632
+  Gộp mọi nhân (micro)         0,4681  0,5444       0,5034
+
+  Dice của box: 0,9359 (độ chồng trung bình giữa box dự đoán 100x100 và box gốc, chỉ tính các cặp cách nhau <= 15 px)
+  Recall phát hiện trong 15 px: 0,9441
+  Dice của mask nhân: không đo được trên RIVA vì dữ liệu chỉ có tâm nhân, không có mask thật.
+  Mask CellposeSAM đo trên bộ kiểm thử riêng (1.114 nhân): Dice 0,7598 | IoU 0,6126 | Precision 0,7887 | Recall 0,7328 | AJI 0,6684.
+
+4. ABLATION STUDY
+------------------------------------------------------------------------------
+  Tách từng phần (cùng Co-DETR top 1):
+
+  Cấu hình                                Val mAP  Final
+  --------------------------------------------------------
+  Co-DETR một mình, giữ nhãn của nó       0,2440   0,20934
+  Nút + điểm thô của Co-DETR              0,2447   0,20919
+  Chỉ dùng nhãn head v5                   -        0,16181
+  Head cây, chưa có tính đối tượng        0,2378   0,19125
+  Như trên, gộp 24 px                     -        0,19116
+  ver8                                    0,2465   0,19864
+  ver8 + chuẩn hóa theo lớp cao nhất      -        0,20663
+  Điểm Co-DETR x s^0,25                   -        0,18086
+  Điểm Co-DETR x s^0,5                    -        0,16434
+  Tinh chỉnh tiếp Co-DETR (loss thứ bậc)  0,2505   0,16068
+
+  Giới hạn trên:
+
+  Giả định                     Val mAP
+  ------------------------------------
+  Tâm trùng tâm thật (oracle)  0,3077
+
+5. KẾT LUẬN
+------------------------------------------------------------------------------
+  - Vượt top 1 bảng xếp hạng (0,19374) nhưng vẫn thua chính Co-DETR chạy một mình (0,20934).
+  - Nguyên nhân: tầng 2 thay hẳn nhãn của Co-DETR nên làm mất thông tin.
+  - Giữ lại: Co-DETR top 1, đặc trưng Tier66. Bỏ: mô hình tính đối tượng, head cây.
+
+6. NGUỒN SỐ LIỆU
+------------------------------------------------------------------------------
+  - results/t137_confusion_top1/, logs/, submission/
+  - AP, toàn tuyến và Dice: tính lại ngày 28/12/2026 từ file dự đoán val, khớp mAP 0,2378 trong log
+  - logs/ và submission/ chỉ có trên máy, không kèm trong repo
+
+Ghi chú: "-" là không đo. F1 = 2TP / (2TP + FP + FN), trùng công thức Dice, nên hai độ đo này bằng nhau.
