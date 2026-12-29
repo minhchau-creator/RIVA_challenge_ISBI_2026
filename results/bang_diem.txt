@@ -1,0 +1,143 @@
+==============================================================================
+ver5 - Head cây HGB và đặc trưng tương đối theo ảnh
+==============================================================================
+Tên cũ       : v6
+mAP50-95 final: 0,17553
+mAP50-95 val  : 0,2203
+Ảnh kiến trúc : kien_truc.png
+
+
+1. THAY ĐỔI SO VỚI ver4
+------------------------------------------------------------------------------
+  - THÊM head cây HGB (300 vòng, sâu 3), thay xác suất lớp của head v5.
+  - THÊM nhóm A: ngữ cảnh ảnh (kích thước nhân so với trung vị ảnh, mật độ).
+  - THÊM nhóm B: hình thái nhân từ mask CellposeSAM.
+  - THÊM nhóm R: z và log p trừ trung bình của chính ảnh.
+  - GIỮ NGUYÊN xác suất tế bào / nền của ver4.
+
+2. KIẾN TRÚC
+------------------------------------------------------------------------------
+  1. RT-DETR-X + P2; vùng cắt 224 px; UNI2-h + LoRA; head v5 như ver4.
+  2. CellposeSAM tạo mask nhân, từ đó tính nhóm A và B.
+  3. Head cây HGB nhận log p v5 (10 số), PCA64 của z, A, B, R.
+  4. Hậu xử lý như ver4.
+
+3. KẾT QUẢ (tập val: 131 ảnh, 2.682 nhân; final: điểm Kaggle)
+------------------------------------------------------------------------------
+  Bản             Val mAP50-95  Val AP50  Val AP75  Final (Kaggle)
+  ----------------------------------------------------------------
+  Chưa có nhóm R  0,2121        -         -         0,17157
+  ver5 (đủ nhóm)  0,2203        0,3000    0,2628    0,17553
+
+  AP50-95 từng lớp (val)
+
+  Lớp               Số nhân    ver4    ver5
+  -----------------------------------------
+  NILM                  773  0,5545  0,5659
+  ENDO                  135  0,1956  0,2181
+  INFL                  902  0,3253  0,3479
+  ASC-US                 37  0,0193  0,0205
+  LSIL                  318  0,2171  0,2387
+  HSIL                  241  0,1354  0,1684
+  ASC-H                  56  0,0499  0,0924
+  SCC                   220  0,1076  0,1101
+  Trung bình (mAP)     2682  0,2006  0,2203
+
+  Confusion matrix (hàng = nhãn thật, cột = dự đoán). Trên các nút đã khớp với một nhân có nhãn, 8 lớp, lấy lớp có xác suất cao nhất
+
+  thật \ đoán  NILM  ENDO  INFL  ASC-US  LSIL  HSIL  ASC-H  SCC
+  -------------------------------------------------------------
+  NILM          529     0   222       0     2     0      0    2
+  ENDO            1    12    26       0    14    41      0   25
+  INFL          177     0   668       0    20    10      0    7
+  ASC-US          6     0    23       0     5     1      0    1
+  LSIL            7     0   176       0    84    15      0   26
+  HSIL            1     5    73       0    19    48      0   83
+  ASC-H           3     0    27       0     4    16      0    1
+  SCC             0     0    16       0     2     9      0  150
+
+  Precision / Recall / F1 tính từ 8 cột lớp của confusion matrix trên
+
+  Lớp                       Precision  Recall  F1 (= Dice)
+  --------------------------------------------------------
+  NILM                         0,7307  0,7007       0,7153
+  ENDO                         0,7059  0,1008       0,1765
+  INFL                         0,5426  0,7574       0,6323
+  ASC-US                       0,0000  0,0000       0,0000
+  LSIL                         0,5600  0,2727       0,3668
+  HSIL                         0,3429  0,2096       0,2602
+  ASC-H                        0,0000  0,0000       0,0000
+  SCC                          0,5085  0,8475       0,6356
+  Trung bình 8 lớp (macro)     0,4238  0,3611       0,3483
+
+  Độ chính xác (accuracy) 8 lớp: 0,5831 trên 2557 nút có nhãn
+
+  Toàn tuyến (phát hiện + phân loại; đúng khi cùng lớp và IoU >= 0,5; lấy ngưỡng điểm cho F1 cao nhất trên val)
+
+  Lớp                       Precision  Recall  F1 (= Dice)
+  --------------------------------------------------------
+  NILM                         0,5940  0,7684       0,6701
+  ENDO                         0,5000  0,0222       0,0426
+  INFL                         0,4208  0,6330       0,5055
+  ASC-US                       0,0000  0,0000       0,0000
+  LSIL                         0,5137  0,2956       0,3752
+  HSIL                         0,3600  0,1494       0,2111
+  ASC-H                        0,0000  0,0000       0,0000
+  SCC                          0,2400  0,2182       0,2286
+  Trung bình 8 lớp (macro)     0,3286  0,2609       0,2541
+  Gộp mọi nhân (micro)         0,4729  0,5019       0,4870
+
+  Dice của box: 0,9356 (độ chồng trung bình giữa box dự đoán 100x100 và box gốc, chỉ tính các cặp cách nhau <= 15 px)
+  Recall phát hiện trong 15 px: 0,9325
+  Dice của mask nhân: không đo được trên RIVA vì dữ liệu chỉ có tâm nhân, không có mask thật.
+  Mask CellposeSAM đo trên bộ kiểm thử riêng (1.114 nhân): Dice 0,7598 | IoU 0,6126 | Precision 0,7887 | Recall 0,7328 | AJI 0,6684.
+
+4. ABLATION STUDY
+------------------------------------------------------------------------------
+  Thêm lần lượt từng nhóm đặc trưng:
+
+  Đầu vào head cây          Val mAP  Final
+  ------------------------------------------
+  Chỉ log p v5              0,1972   -
+  + z (PCA64)               0,2046   -
+  + A (ngữ cảnh ảnh)        0,2095   -
+  + B (hình thái nhân)      0,2121   0,17157
+  + R (tương đối theo ảnh)  0,2203   0,17553
+
+  Đổi thuật toán head (cùng đặc trưng):
+
+  Thuật toán        Val mAP
+  -------------------------
+  HGB               0,2203
+  LightGBM          0,2195
+  XGBoost           0,2194
+  Hồi quy logistic  0,2026
+  Rừng ngẫu nhiên   0,1996
+  Extra Trees       0,1898
+  MLP               0,1849
+
+  Thêm đặc trưng khác (đều thấp hơn 0,17553):
+
+  Biến thể              Final
+  -----------------------------
+  PX1b                  0,17470
+  tanh ±2               0,17449
+  E + F, tanh           0,17448
+  F + E, tanh           0,17417
+  F + E, dấu hiệu ENDO  0,17087
+  CONCH                 0,16810
+  CONCH, tanh           0,16784
+
+5. KẾT LUẬN
+------------------------------------------------------------------------------
+  - Đặc trưng tương đối theo ảnh chuyển được sang final, đặc trưng tuyệt đối thì không.
+  - Giữ lại: nhóm A và R (thành nhánh R của bản cuối). Head cây dùng đến ver8 rồi bỏ.
+
+6. NGUỒN SỐ LIỆU
+------------------------------------------------------------------------------
+  - logs/t90v2.log
+  - Confusion matrix: nhánh ver7: results/t128_confusion_det/ (dòng RT-DETR)
+  - Toàn tuyến và Dice: đo ngày 28/12/2026 từ file dự đoán val gốc, khớp mAP val trong log
+  - logs/ và submission/ chỉ có trên máy, không kèm trong repo
+
+Ghi chú: "-" là không đo. F1 = 2TP / (2TP + FP + FN), trùng công thức Dice, nên hai độ đo này bằng nhau.
