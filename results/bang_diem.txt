@@ -1,0 +1,179 @@
+==============================================================================
+ver10 - Mô hình đầu-cuối (BẢN CUỐI)
+==============================================================================
+Tên cũ       : T167
+mAP50-95 final: 0,22294
+mAP50-95 val  : 0,2504
+Ảnh kiến trúc : ../kien_truc.png
+
+
+1. THAY ĐỔI SO VỚI ver9
+------------------------------------------------------------------------------
+  - ĐỔI cách huấn luyện: LoRA, head v5 và khối hiệu chỉnh học chung trong một vòng lặp, một optimizer.
+  - THÊM gradient từ khối hiệu chỉnh chảy ngược vào LoRA.
+  - THÊM loss CE 9 lớp trên head v5 và KL về head v5 ban đầu để LoRA không quên.
+  - ĐỔI w từ 0,2 thành 0,1 (chọn trên val).
+
+2. KIẾN TRÚC
+------------------------------------------------------------------------------
+  1. Tầng 1: Co-DETR top 1 đóng băng, cho vị trí và điểm lớp s_c; gộp thành nút.
+  2. Tầng 2: vùng cắt 224 px, UNI2-h + LoRA, head v5 (9 lớp).
+  3. Nhánh M: hình thái Tier66 so trong ảnh, qua cổng Confidence (11 đặc trưng NuClick).
+  4. Nhánh R: phần tương đối theo ảnh của z (PCA64) và log p, cùng nhóm A từ mask CellposeSAM.
+  5. Khối hiệu chỉnh cộng độ hiệu chỉnh bị chặn vào ý kiến head v5, ra q.
+  6. Loss: CE + Confidence + SupCon + KL về head v5 + CE 9 lớp.
+  7. Hợp nhất logit w = 0,1; top-8 lớp; loại trùng 8 px.
+  8. Một file mô hình: t167_cervix_e2e_w01.pt. Huấn luyện: 26 phút tạo bộ đệm + 48 phút trên RTX 2080 Ti.
+
+3. KẾT QUẢ (tập val: 131 ảnh, 2.682 nhân; final: điểm Kaggle)
+------------------------------------------------------------------------------
+  Bản                                 Val mAP50-95  Val AP50  Val AP75  Final (Kaggle)
+  ------------------------------------------------------------------------------------
+  Co-DETR chạy một mình (đầu ra gốc)  0,2440        -         -         0,20934
+  Co-DETR gộp thành nút (w = 0)       0,2447        0,3383    0,2898    0,20919
+  ver9                                0,2500        0,3444    0,2966    0,22071
+  ver10 (w = 0,1)                     0,2504        0,3432    0,2976    0,22294
+
+  Đóng góp của tầng 2: final +0,0136 so với Co-DETR chạy một mình; val +0,0057 so với w = 0
+
+  AP50-95 từng lớp (val)
+
+  Lớp               Số nhân  Co-DETR    ver9   ver10
+  --------------------------------------------------
+  NILM                  773   0,5836  0,5961  0,5906
+  ENDO                  135   0,3694  0,3797  0,3707
+  INFL                  902   0,3769  0,3443  0,3693
+  ASC-US                 37   0,0199  0,0206  0,0204
+  LSIL                  318   0,2410  0,2697  0,2658
+  HSIL                  241   0,1727  0,1614  0,1632
+  ASC-H                  56   0,0729  0,0842  0,0878
+  SCC                   220   0,1218  0,1440  0,1359
+  Trung bình (mAP)     2682   0,2448  0,2500  0,2505
+
+  Confusion matrix (hàng = nhãn thật, cột = dự đoán). 9 lớp, có nền (T170)
+
+  thật \ đoán  NILM  ENDO  INFL  ASC-US  LSIL  HSIL  ASC-H  SCC   nền
+  -------------------------------------------------------------------
+  NILM          465     1   259       0    11     2      0    2    51
+  ENDO            0    67     6       0    15     7      0    8     7
+  INFL          115     2   657       0    59    10      0    4    46
+  ASC-US          7     0    10       0    13     2      0    0     5
+  LSIL            6     1    87       0   178     4      0   17    26
+  HSIL            0     8    35       0    54    52      0   56    37
+  ASC-H           0     4     8       0     9    26      0    1     8
+  SCC             0     1     5       0     6    10      0  133    35
+  nền           103    79   705       0   346   234      0  579  4059
+
+  Precision / Recall / F1 tính từ 8 cột lớp của confusion matrix trên
+
+  Lớp                       Precision  Recall  F1 (= Dice)
+  --------------------------------------------------------
+  NILM                         0,7841  0,6284       0,6977
+  ENDO                         0,7976  0,6505       0,7166
+  INFL                         0,6157  0,7757       0,6865
+  ASC-US                       0,0000  0,0000       0,0000
+  LSIL                         0,5159  0,6075       0,5580
+  HSIL                         0,4602  0,2537       0,3270
+  ASC-H                        0,0000  0,0000       0,0000
+  SCC                          0,6018  0,8581       0,7074
+  Trung bình 8 lớp (macro)     0,4719  0,4717       0,4617
+
+  Độ chính xác (accuracy) 8 lớp: 0,6405 trên 2423 nút có nhãn
+  Tính cả nhân bị đoán thành nền là sai: 0,5883 trên 2638 nút có nhãn
+  Nút nền được nhận đúng là nền: 0,6649 trên 6105 nút nền
+
+  Để so sánh, Co-DETR chạy một mình (T170):
+
+  Confusion matrix (hàng = nhãn thật, cột = dự đoán). 9 lớp, có nền
+
+  thật \ đoán  NILM  ENDO  INFL  ASC-US  LSIL  HSIL  ASC-H  SCC   nền
+  -------------------------------------------------------------------
+  NILM          459     1   249       0    10     4      0    1    67
+  ENDO            0    71     4       0    16     3      0    4    12
+  INFL          106     2   667       0    44     7      0    3    64
+  ASC-US          6     0    10       0    12     3      0    0     6
+  LSIL            4     0   100       0   154     3      0   11    47
+  HSIL            1     9    40       0    55    42      0   44    51
+  ASC-H           0     4     9       0     8    25      0    0    10
+  SCC             0     2     4       0     6    10      0   87    81
+  nền            64    90   574       0   216   140      3  269  4749
+
+  Precision / Recall / F1 tính từ 8 cột lớp của confusion matrix trên
+
+  Lớp                       Precision  Recall  F1 (= Dice)
+  --------------------------------------------------------
+  NILM                         0,7969  0,6340       0,7062
+  ENDO                         0,7978  0,7245       0,7594
+  INFL                         0,6159  0,8046       0,6977
+  ASC-US                       0,0000  0,0000       0,0000
+  LSIL                         0,5049  0,5662       0,5338
+  HSIL                         0,4330  0,2199       0,2917
+  ASC-H                        0,0000  0,0000       0,0000
+  SCC                          0,5800  0,7982       0,6718
+  Trung bình 8 lớp (macro)     0,4661  0,4684       0,4576
+
+  Độ chính xác (accuracy) 8 lớp: 0,6435 trên 2300 nút có nhãn
+  Tính cả nhân bị đoán thành nền là sai: 0,5610 trên 2638 nút có nhãn
+  Nút nền được nhận đúng là nền: 0,7779 trên 6105 nút nền
+
+  Toàn tuyến (phát hiện + phân loại; đúng khi cùng lớp và IoU >= 0,5; lấy ngưỡng điểm cho F1 cao nhất trên val)
+
+  Lớp                       Precision  Recall  F1 (= Dice)
+  --------------------------------------------------------
+  NILM                         0,6205  0,7529       0,6803
+  ENDO                         0,7013  0,4000       0,5094
+  INFL                         0,4378  0,7450       0,5515
+  ASC-US                       0,0000  0,0000       0,0000
+  LSIL                         0,4455  0,4245       0,4348
+  HSIL                         0,4068  0,0996       0,1600
+  ASC-H                        0,0000  0,0000       0,0000
+  SCC                          0,3077  0,1818       0,2286
+  Trung bình 8 lớp (macro)     0,3649  0,3255       0,3206
+  Gộp mọi nhân (micro)         0,4954  0,5619       0,5266
+
+  Co-DETR chạy một mình (gộp mọi nhân): Precision 0,5118 | Recall 0,5515 | F1 0,5309 | macro-F1 0,3234
+
+  Dice của box: 0,9358 (độ chồng trung bình giữa box dự đoán 100x100 và box gốc, chỉ tính các cặp cách nhau <= 15 px)
+  Recall phát hiện trong 15 px: 0,9456
+  Dice của mask nhân: không đo được trên RIVA vì dữ liệu chỉ có tâm nhân, không có mask thật.
+  Mask CellposeSAM đo trên bộ kiểm thử riêng (1.114 nhân): Dice 0,7598 | IoU 0,6126 | Precision 0,7887 | Recall 0,7328 | AJI 0,6684.
+
+4. ABLATION STUDY
+------------------------------------------------------------------------------
+  Bỏ từng thành phần rồi huấn luyện lại (chênh = biến thể trừ bản đủ, trung bình bootstrap trên val):
+
+  Cấu hình                       Val mAP  Chênh TB  Tỉ lệ lần hơn bản đủ  Final
+  -------------------------------------------------------------------------------
+  Đủ thành phần (ver10)          0,2504   -         -                     0,22294
+  Bỏ nhánh M                     0,2511   +0,0003   78%                   0,22314
+  Bỏ phần tương đối của nhánh R  0,2503   +0,0001   57%                   0,22219
+  Bỏ nhóm A                      0,2505   +0,0002   80%                   0,22286
+  Bỏ khối hiệu chỉnh             0,2515   +0,0006   84%                   0,22245
+  Không học tiếp LoRA            0,2507   +0,0003   66%                   0,22179
+  Bỏ KL                          0,2525   +0,0022   88%                   0,22240
+  Bỏ loss Confidence             0,2510   +0,0004   88%                   0,22318
+  Bỏ SupCon                      0,2502   -0,0001   39%                   0,22271
+  Bỏ CE 9 lớp trên head v5       0,2503   +0,0005   66%                   0,22294
+
+  Hệ số hợp nhất w:
+
+  w                             Final
+  -------------------------------------
+  0 (chỉ có Co-DETR, dạng nút)  0,20919
+  0,1 (ver10)                   0,22294
+  0,2                           0,21978
+
+5. KẾT LUẬN
+------------------------------------------------------------------------------
+  - Bản tốt nhất, vượt top 1 bảng xếp hạng (0,19374).
+  - Chênh với ver9 (+0,0022) và giữa các dòng ablation đều nhỏ hơn nhiễu khoảng ±0,008: chưa khẳng định được thành phần nào tốt hơn.
+  - Kết luận chắc hơn cả là phép hợp nhất với Co-DETR: +0,0136 trên final.
+  - ASC-US và ASC-H gần như không nhận ra; nhiều nút nền bị gán SCC.
+
+6. NGUỒN SỐ LIỆU
+------------------------------------------------------------------------------
+  - t168_class_ap.csv, t170_confusion_t167.csv, t170_confusion_codetr.csv
+  - log huấn luyện và file nộp (không kèm trong repo)
+  - AP, toàn tuyến và Dice: tính lại ngày 28/12/2026 từ file dự đoán val (ra 0,2505, log ghi 0,2504)
+
+Ghi chú: "-" là không đo. F1 = 2TP / (2TP + FP + FN), trùng công thức Dice, nên hai độ đo này bằng nhau.
