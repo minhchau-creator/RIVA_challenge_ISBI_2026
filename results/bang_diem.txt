@@ -1,0 +1,148 @@
+==============================================================================
+ver2 - Kiến trúc 5 tầng, token đa tỉ lệ
+==============================================================================
+Tên cũ       : v3
+mAP50-95 final: 0,1223
+mAP50-95 val  : 0,1695
+Ảnh kiến trúc : kien_truc.png
+
+
+1. THAY ĐỔI SO VỚI ver1
+------------------------------------------------------------------------------
+  - THÊM tầng hiệu chỉnh tâm (U-Net, bộ mã hóa ResNet-34).
+  - THÊM FusionNet: token UNI2-h ở 3 cỡ vùng cắt 64 / 128 / 256 px và nhánh ảnh xám + phổ FFT.
+  - THÊM độ lệch nhãn b = (-0,25; -1,24) px.
+  - ĐỔI RT-DETR-L thành RT-DETR-X có nhánh P2 cho vật nhỏ.
+  - ĐỔI UNI thành UNI2-h (vẫn đóng băng).
+  - ĐỔI GNN thành Graph Transformer (tầng 4).
+  - BỎ vùng cắt 100/300 px.
+
+2. KIẾN TRÚC
+------------------------------------------------------------------------------
+  1. Tầng 1: RT-DETR-X + P2 định vị nhân.
+  2. Tầng 2: U-Net sửa tâm từ vùng cắt 128 px (RGB, mask nhân, tiên nghiệm Gauss).
+  3. Tầng 3: FusionNet cross-attention; vùng nhân làm truy vấn; focal loss + 0,5 x BCE thứ bậc.
+  4. Tầng 4: Graph Transformer trên đồ thị nhân.
+  5. Tầng 5: cộng lại độ lệch b, tạo dòng nộp, loại trùng.
+
+3. KẾT QUẢ (tập val: 131 ảnh, 2.682 nhân; final: điểm Kaggle)
+------------------------------------------------------------------------------
+  Bản                 Val mAP50-95  Val AP50  Val AP75  Final (Kaggle)
+  --------------------------------------------------------------------
+  ver2 (bản nộp gốc)  0,1695        0,2299    0,1994    0,1223
+  + loại trùng 8 px   -             -         -         0,1248
+
+  AP50-95 từng lớp (val)
+
+  Lớp               Số nhân  AP50-95    AP50    AP75
+  --------------------------------------------------
+  NILM                  773   0,5297  0,6739  0,6242
+  ENDO                  135   0,1469  0,2339  0,1661
+  INFL                  902   0,3101  0,4127  0,3818
+  ASC-US                 37   0,0104  0,0138  0,0122
+  LSIL                  318   0,1425  0,2059  0,1638
+  HSIL                  241   0,0808  0,1101  0,0967
+  ASC-H                  56   0,0577  0,0786  0,0621
+  SCC                   220   0,0778  0,1105  0,0886
+  Trung bình (mAP)     2682   0,1695  0,2299  0,1994
+
+  Confusion matrix (hàng = nhãn thật, cột = dự đoán). Trên các nút đã khớp với một nhân có nhãn, 8 lớp, lấy lớp có xác suất cao nhất (err_v3_frozen.log)
+
+  thật \ đoán  NILM  ENDO  INFL  ASC-US  LSIL  HSIL  ASC-H  SCC
+  -------------------------------------------------------------
+  NILM          643     2    40       7    51     2      4    6
+  ENDO            1    47     0       2     3    15     14   37
+  INFL          387     3   137      16   258    37     15   29
+  ASC-US         14     1     4       1     9     2      2    3
+  LSIL           41     1    23      19   171    15      3   35
+  HSIL            5     9     8       7    42    46     39   73
+  ASC-H           2     6     2       1     7    11     14    8
+  SCC             1     0     1       3     2     8     16  146
+
+  Precision / Recall / F1 tính từ 8 cột lớp của confusion matrix trên
+
+  Lớp                       Precision  Recall  F1 (= Dice)
+  --------------------------------------------------------
+  NILM                         0,5878  0,8517       0,6955
+  ENDO                         0,6812  0,3950       0,5000
+  INFL                         0,6372  0,1553       0,2498
+  ASC-US                       0,0179  0,0278       0,0217
+  LSIL                         0,3149  0,5552       0,4019
+  HSIL                         0,3382  0,2009       0,2521
+  ASC-H                        0,1308  0,2745       0,1772
+  SCC                          0,4332  0,8249       0,5681
+  Trung bình 8 lớp (macro)     0,3927  0,4106       0,3583
+
+  Độ chính xác (accuracy) 8 lớp: 0,4713 trên 2557 nút có nhãn
+
+  Toàn tuyến (phát hiện + phân loại; đúng khi cùng lớp và IoU >= 0,5; lấy ngưỡng điểm cho F1 cao nhất trên val)
+
+  Lớp                       Precision  Recall  F1 (= Dice)
+  --------------------------------------------------------
+  NILM                         0,5253  0,7646       0,6228
+  ENDO                         0,5400  0,2000       0,2919
+  INFL                         0,5042  0,3326       0,4008
+  ASC-US                       0,0476  0,1081       0,0661
+  LSIL                         0,2355  0,3711       0,2882
+  HSIL                         0,2652  0,1452       0,1877
+  ASC-H                        0,1037  0,2500       0,1466
+  SCC                          0,1741  0,3545       0,2335
+  Trung bình 8 lớp (macro)     0,2995  0,3158       0,2797
+  Gộp mọi nhân (micro)         0,3801  0,4351       0,4058
+
+  Dice của box: 0,9525 (độ chồng trung bình giữa box dự đoán 100x100 và box gốc, chỉ tính các cặp cách nhau <= 15 px)
+  Recall phát hiện trong 15 px: 0,9351
+  Dice của mask nhân: không đo được trên RIVA vì dữ liệu chỉ có tâm nhân, không có mask thật.
+
+4. ABLATION STUDY
+------------------------------------------------------------------------------
+  Đóng góp Shapley của từng nguồn token trong FusionNet (macro-F1 OOF 0,3402):
+
+  Nguồn            Shapley  Tỉ lệ
+  -------------------------------
+  Ngữ cảnh 256 px  0,1058   48%
+  Nhân 64 px       0,0570   26%
+  Tế bào 128 px    0,0442   20%
+  Ảnh xám + FFT    0,0119   5%
+
+  Đóng góp Shapley của đầu vào tầng 4:
+
+  Nguồn               Shapley
+  ---------------------------
+  Xác suất từ tầng 3  0,2566
+  Đồ thị              0,0023
+  Token CLS           0,0022
+  Hình thái           0,0011
+  Điểm phát hiện      0,0002
+
+  Biến thể tầng 4 (val mAP):
+
+  Biến thể                        Val mAP
+  ---------------------------------------
+  Không có tầng 4                 0,1657
+  A04                             0,1688
+  B                               0,1701
+  C                               0,1734
+  C, bỏ token CLS                 0,1690
+  C, trung bình 3 seed (đem nộp)  0,1695
+
+  Biến thể đem nộp:
+
+  Biến thể                Val     Final
+  ---------------------------------------
+  Bỏ độ lệch nhãn b       -       0,1214
+  Thêm LoRA học đầu-cuối  0,1782  0,12361
+
+5. KẾT LUẬN
+------------------------------------------------------------------------------
+  - Ngữ cảnh quanh nhân quan trọng nhất; đồ thị và FFT gần như không đóng góp.
+  - Tâm đặt hoàn hảo cũng chỉ tăng khoảng 0,010 nên sửa tâm không phải nút thắt.
+  - Giữ lại: RT-DETR, độ lệch b, loại trùng 8 px. Bỏ: U-Net, FusionNet, FFT, Graph Transformer.
+
+6. NGUỒN SỐ LIỆU
+------------------------------------------------------------------------------
+  - logs/err_v3_frozen.log, t60_*.log, t42_*.log
+  - AP, toàn tuyến và Dice: tính lại ngày 28/12/2026 từ file dự đoán val, khớp mAP 0,1695 trong log
+  - logs/ và submission/ chỉ có trên máy, không kèm trong repo
+
+Ghi chú: "-" là không đo. F1 = 2TP / (2TP + FP + FN), trùng công thức Dice, nên hai độ đo này bằng nhau.
