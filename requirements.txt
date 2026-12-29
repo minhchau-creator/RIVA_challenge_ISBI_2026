@@ -1,0 +1,18 @@
+# Env chính (Python 3.10–3.12). Cài torch theo GPU của bạn TRƯỚC (ví dụ RTX 50xx: pip install torch torchvision --index-url https://download.pytorch.org/whl/cu128)
+torch>=2.1
+torchvision
+timm>=1.0
+ultralytics>=8.3        # RT-DETR (stage 1A)
+cellpose>=4.0           # Cellpose-SAM (stage 0)
+numpy
+pandas
+scipy
+scikit-learn>=1.3       # HistGradientBoosting (head cây v6)
+scikit-image
+opencv-python-headless
+pillow
+torchmetrics            # bộ chấm mAP chính thức (riva_metrics)
+pycocotools
+matplotlib
+tqdm
+huggingface_hub
