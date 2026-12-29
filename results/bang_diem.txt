@@ -1,0 +1,123 @@
+==============================================================================
+ver3 - UNI2-h tinh chỉnh LoRA, ghi top-8 lớp
+==============================================================================
+Tên cũ       : v4
+mAP50-95 final: 0,1427
+mAP50-95 val  : 0,1902
+Ảnh kiến trúc : kien_truc.png
+
+
+1. THAY ĐỔI SO VỚI ver2
+------------------------------------------------------------------------------
+  - BỎ tầng 2, 3, 4 của ver2 (U-Net, FusionNet + FFT, Graph Transformer).
+  - THÊM LoRA hạng 2 (ma trận Q, V) để tinh chỉnh UNI2-h.
+  - ĐỔI ba vùng cắt thành một vùng 224 px.
+  - THÊM ghi 8 dòng cho mỗi nút (top-8 lớp) và gộp các nút cách nhau dưới 16 px.
+  - BỎ StainNet.
+
+2. KIẾN TRÚC
+------------------------------------------------------------------------------
+  1. RT-DETR-X + P2 định vị nhân.
+  2. Cắt vùng 224x224 quanh mỗi nút.
+  3. UNI2-h đóng băng + LoRA hạng 2, lớp tuyến tính 8 lớp, 5 fold theo slide.
+  4. Hậu xử lý: gộp 16 px, ghi top-8 lớp, loại trùng 8 px.
+
+3. KẾT QUẢ (tập val: 131 ảnh, 2.682 nhân; final: điểm Kaggle)
+------------------------------------------------------------------------------
+  Bản                               Val mAP50-95  Val AP50  Val AP75  Final (Kaggle)
+  ----------------------------------------------------------------------------------
+  Chưa có top-8 (top-3, không gộp)  0,1822        -         -         0,1383
+  ver3 (top-8 + gộp 16 px)          0,1902        0,2588    0,2271    0,1427
+
+  AP50-95 từng lớp (val), đo ở cấu hình CHƯA có top-8; bản top-8 không lưu bảng từng lớp
+
+  Lớp               Số nhân  AP50-95
+  ----------------------------------
+  NILM                  773   0,5500
+  ENDO                  135   0,1640
+  INFL                  902   0,3120
+  ASC-US                 37   0,0030
+  LSIL                  318   0,1770
+  HSIL                  241   0,1030
+  ASC-H                  56   0,0480
+  SCC                   220   0,1020
+  Trung bình (mAP)     2682   0,1824
+
+  Confusion matrix (hàng = nhãn thật, cột = dự đoán). Trên các nút đã khớp với một nhân có nhãn, 8 lớp, lấy lớp có xác suất cao nhất
+
+  thật \ đoán  NILM  ENDO  INFL  ASC-US  LSIL  HSIL  ASC-H  SCC
+  -------------------------------------------------------------
+  NILM          466     0   215       3    55     8      2    6
+  ENDO            1    44     0       0     4    29      6   35
+  INFL          149     2   378      11   254    44     10   34
+  ASC-US          4     0     8       0    14     4      3    3
+  LSIL            4     3    50      12   169    30     11   29
+  HSIL            0     6    11       2    24    67     48   71
+  ASC-H           1     1     2       1     6    19     10   11
+  SCC             0     2     2       0     3     8     19  143
+
+  Precision / Recall / F1 tính từ 8 cột lớp của confusion matrix trên
+
+  Lớp                       Precision  Recall  F1 (= Dice)
+  --------------------------------------------------------
+  NILM                         0,7456  0,6172       0,6754
+  ENDO                         0,7586  0,3697       0,4972
+  INFL                         0,5676  0,4286       0,4884
+  ASC-US                       0,0000  0,0000       0,0000
+  LSIL                         0,3195  0,5487       0,4038
+  HSIL                         0,3206  0,2926       0,3059
+  ASC-H                        0,0917  0,1961       0,1250
+  SCC                          0,4307  0,8079       0,5619
+  Trung bình 8 lớp (macro)     0,4043  0,4076       0,3822
+
+  Độ chính xác (accuracy) 8 lớp: 0,4994 trên 2557 nút có nhãn
+
+  Toàn tuyến P/R/F1: CHƯA CÓ (cần file dự đoán val của lần nộp 0,1427).
+  Dice của box: CHƯA CÓ (cần chạy lại từ file dự đoán val của bản này)
+  Dice của mask nhân: không đo được trên RIVA vì dữ liệu chỉ có tâm nhân, không có mask thật.
+
+4. ABLATION STUDY
+------------------------------------------------------------------------------
+  Hậu xử lý (val mAP):
+
+  Cấu hình           Val mAP
+  --------------------------
+  Top-3, không gộp   0,1822
+  Top-3 + gộp 16 px  0,1838
+  Top-8, không gộp   0,1870
+  Top-8 + gộp 16 px  0,1902
+
+  Tăng cường dữ liệu cho bộ phát hiện:
+
+  Biến thể                          Final
+  -----------------------------------------
+  Detector đối chứng nbs16          0,14125
+  Detector + dán nhân (copy-paste)  0,14177
+
+  Chuẩn hóa màu (F1, fold 0):
+
+  Biến thể      F1
+  -------------------
+  Ảnh gốc       0,390
+  Qua StainNet  0,372
+
+  LoRA học được gì (R² khi đoán đại lượng từ đặc trưng z):
+
+  Đại lượng        Trước LoRA  Sau LoRA
+  -------------------------------------
+  Diện tích nhân   -0,127      0,198
+  Độ đậm nhân      0,436       0,583
+  Số nhân lân cận  0,119       0,113
+
+5. KẾT LUẬN
+------------------------------------------------------------------------------
+  - Tinh chỉnh LoRA trên một vùng cắt tốt hơn ghép nhiều tầng học từ đầu.
+  - Lỗi lớn còn lại: bộ phân loại không có khái niệm "nền" nên dương tính giả nhiều.
+  - Giữ lại đến bản cuối: UNI2-h + LoRA, vùng cắt 224 px, top-8 lớp. Bỏ: StainNet.
+
+6. NGUỒN SỐ LIỆU
+------------------------------------------------------------------------------
+  - logs/err_rtdetr_lora.log, t55_sub*.log, t51_merge16.log, ab_raw_f0.log, ab_stain_f0.log
+  - logs/ và submission/ chỉ có trên máy, không kèm trong repo
+
+Ghi chú: "-" là không đo. F1 = 2TP / (2TP + FP + FN), trùng công thức Dice, nên hai độ đo này bằng nhau.
