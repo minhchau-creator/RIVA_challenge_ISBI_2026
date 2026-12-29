@@ -1,0 +1,4 @@
+cau_hinh,val_mAP,val_mAP50,val_mAP75,FINAL_kaggle
+RT-DETR + v5 -> v6 · hậu xử lý v6,0.2203,0.3000,0.2628,0.1755
+RT-DETR + v5 -> v6 · hậu xử lý v8,0.2287,0.3135,0.2711,0.1776
+Co-DETR + v5 -> v6 · hậu xử lý v6,0.2606,0.3594,0.3061,0.1862

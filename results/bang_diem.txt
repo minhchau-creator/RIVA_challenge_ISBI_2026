@@ -1,0 +1,139 @@
+==============================================================================
+ver7 - Thay bộ phát hiện bằng Co-DETR của đội Kong
+==============================================================================
+Tên cũ       : v6 + Co-DETR Kong
+mAP50-95 final: 0,18224
+mAP50-95 val  : 0,2630 (bị thổi phồng: Co-DETR này đã học cả ảnh val)
+Ảnh kiến trúc : kien_truc.png
+
+
+1. THAY ĐỔI SO VỚI ver6
+------------------------------------------------------------------------------
+  - ĐỔI RT-DETR tự huấn luyện thành Co-DETR của đội Kong (ghi công tác giả), chỉ lấy vị trí và điểm phát hiện.
+  - ĐỔI HGB thành LightGBM, trung bình 5 seed của cùng một mô hình.
+  - BỎ số mũ từng lớp của ver6, quay về hậu xử lý của ver5.
+
+2. KIẾN TRÚC
+------------------------------------------------------------------------------
+  1. Co-DETR (Kong) đóng băng, gộp box thành nút trong 8 px, bỏ nhãn lớp của nó.
+  2. Vùng cắt 224 px; UNI2-h + LoRA; head v5.
+  3. Head cây LightGBM trung bình 5 seed, cùng đặc trưng với ver5.
+  4. Hậu xử lý như ver5.
+
+3. KẾT QUẢ (tập val: 131 ảnh, 2.682 nhân; final: điểm Kaggle)
+------------------------------------------------------------------------------
+  Bản                     Val mAP50-95  Val AP50  Val AP75  Final (Kaggle)
+  ------------------------------------------------------------------------
+  HGB, chạy 1 lần         0,2606        0,3594    0,3061    0,18623
+  ver7 (LightGBM 5 seed)  0,2630        0,3618    0,3089    0,18224
+
+  Lần chạy 0,18623 không lặp lại được (chạy lại trên máy khác: 0,17831) nên lấy 0,18224 làm kết quả của ver7.
+
+  Bộ phát hiện không xét lớp (val):
+
+  Bộ phát hiện           mAP50-95    AP50
+  ---------------------------------------
+  RT-DETR (ver2 - ver6)    0,5547  0,7375
+  Co-DETR Kong             0,6520  0,8920
+
+  AP50-95 từng lớp (val), đo ở lần chạy HGB; bản 5 seed không lưu bảng từng lớp
+
+  Lớp               Số nhân    ver5  ver7 (HGB)
+  ---------------------------------------------
+  NILM                  773  0,5659      0,5817
+  ENDO                  135  0,2181      0,3948
+  INFL                  902  0,3479      0,4064
+  ASC-US                 37  0,0205      0,0130
+  LSIL                  318  0,2387      0,2824
+  HSIL                  241  0,1684      0,1641
+  ASC-H                  56  0,0924      0,0702
+  SCC                   220  0,1101      0,1723
+  Trung bình (mAP)     2682  0,2203      0,2606
+
+  Confusion matrix (hàng = nhãn thật, cột = dự đoán). Trên các nút đã khớp với một nhân có nhãn, 8 lớp, lấy lớp có xác suất cao nhất. Đo ở lần chạy HGB; bản LightGBM 5 seed không lưu ma trận
+
+  thật \ đoán  NILM  ENDO  INFL  ASC-US  LSIL  HSIL  ASC-H  SCC
+  -------------------------------------------------------------
+  NILM          514     0   222       0     2     1      0    3
+  ENDO            0    11    20       0    11    50      0   31
+  INFL          168     0   660       0    17     5      0   10
+  ASC-US          3     0    27       0     4     1      0    1
+  LSIL            6     0   170       0    83    14      0   24
+  HSIL            1     3    77       0    20    44      0   90
+  ASC-H           3     0    26       0     3    16      0    2
+  SCC             0     0    15       0     2     8      0  172
+
+  Precision / Recall / F1 tính từ 8 cột lớp của confusion matrix trên
+
+  Lớp                       Precision  Recall  F1 (= Dice)
+  --------------------------------------------------------
+  NILM                         0,7396  0,6927       0,7154
+  ENDO                         0,7857  0,0894       0,1606
+  INFL                         0,5423  0,7674       0,6355
+  ASC-US                       0,0000  0,0000       0,0000
+  LSIL                         0,5845  0,2795       0,3781
+  HSIL                         0,3165  0,1872       0,2353
+  ASC-H                        0,0000  0,0000       0,0000
+  SCC                          0,5165  0,8731       0,6491
+  Trung bình 8 lớp (macro)     0,4356  0,3612       0,3467
+
+  Độ chính xác (accuracy) 8 lớp: 0,5843 trên 2540 nút có nhãn
+
+  Hai mục dưới đo ở lần chạy HGB.
+
+  Toàn tuyến (phát hiện + phân loại; đúng khi cùng lớp và IoU >= 0,5; lấy ngưỡng điểm cho F1 cao nhất trên val)
+
+  Lớp                       Precision  Recall  F1 (= Dice)
+  --------------------------------------------------------
+  NILM                         0,5944  0,7904       0,6785
+  ENDO                         0,9167  0,0815       0,1497
+  INFL                         0,4369  0,7328       0,5474
+  ASC-US                       0,0000  0,0000       0,0000
+  LSIL                         0,5615  0,3302       0,4158
+  HSIL                         0,2832  0,1328       0,1808
+  ASC-H                        0,0000  0,0000       0,0000
+  SCC                          0,3089  0,3455       0,3262
+  Trung bình 8 lớp (macro)     0,3877  0,3016       0,2873
+  Gộp mọi nhân (micro)         0,4827  0,5578       0,5176
+
+  Dice của box: 0,9357 (độ chồng trung bình giữa box dự đoán 100x100 và box gốc, chỉ tính các cặp cách nhau <= 15 px)
+  Recall phát hiện trong 15 px: 0,9415
+  Dice của mask nhân: không đo được trên RIVA vì dữ liệu chỉ có tâm nhân, không có mask thật.
+  Mask CellposeSAM đo trên bộ kiểm thử riêng (1.114 nhân): Dice 0,7598 | IoU 0,6126 | Precision 0,7887 | Recall 0,7328 | AJI 0,6684.
+
+4. ABLATION STUDY
+------------------------------------------------------------------------------
+  Biến thể đem nộp:
+
+  Biến thể                                      Final
+  -----------------------------------------------------
+  HGB + riêng ASC-H 0,5 (một lần chạy may mắn)  0,18734
+  HGB, chạy 1 lần                               0,18623
+  Đặc trưng hình học geo                        0,18238
+  LightGBM 5 seed (ver7)                        0,18224
+  gamma = 0                                     0,18220
+  HGB chạy lại máy khác                         0,17831
+  Hậu xử lý của ver6                            0,17715
+  Chỉnh nhiệt độ head v5                        0,17658
+  gamma = 2                                     0,17641
+  gamma = 0, tau = 0                            0,17595
+  Ngữ cảnh lấy từ RT-DETR                       0,17584
+  HGB 5 seed (val 0,2612)                       0,17449
+  Riêng ASC-H + HSIL                            0,17411
+  Riêng HSIL, ud 1                              0,17126
+  EDL + U                                       0,17001
+  EDL                                           0,16987
+  TabPFN                                        0,16964
+
+5. KẾT LUẬN
+------------------------------------------------------------------------------
+  - Recall hai bộ phát hiện gần bằng nhau; lợi ích đến từ điểm phát hiện xếp hạng tốt hơn.
+  - Giữ lại: ý tưởng dùng Co-DETR. Đổi sang Co-DETR chỉ học trên train để val sạch trở lại.
+
+6. NGUỒN SỐ LIỆU
+------------------------------------------------------------------------------
+  - results/t128_confusion_det/, logs/seeds.log, submission/
+  - Toàn tuyến và Dice: đo ngày 28/12/2026 từ file dự đoán val gốc, khớp mAP val trong log
+  - logs/ và submission/ chỉ có trên máy, không kèm trong repo
+
+Ghi chú: "-" là không đo. F1 = 2TP / (2TP + FP + FN), trùng công thức Dice, nên hai độ đo này bằng nhau.

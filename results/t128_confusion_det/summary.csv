@@ -1,0 +1,3 @@
+model,det_per_img,det_ghep_GT,det_recall,acc,macro_F1,bat_thuong_thanh_lanh,final
+RT-DETR + v5 -> v6,500.0000,0.0390,0.9534,0.5831,0.3483,0.4207,final 0.17553 (hậu xử lý v6) · 0.17762 (v8)
+Co-DETR + v5 -> v6,93.1908,0.2081,0.9471,0.5843,0.3467,0.4061,final 0.18623 (hậu xử lý v6)

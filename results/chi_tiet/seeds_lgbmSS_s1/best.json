@@ -1,0 +1,27 @@
+{
+ "preds": [
+  "MS_BGSSC_t90_flat_allR_lgbmSS_s1"
+ ],
+ "codino": "",
+ "topk": 8,
+ "alpha": 1.25,
+ "box": 100.0,
+ "w": 0.0,
+ "gamma": 1.0,
+ "dedup": 8.0,
+ "lora_w": 0.0,
+ "merge_px": 16.0,
+ "merge_how": "mix",
+ "la_tau": 1.0,
+ "bias": 0.0,
+ "bias_cls": [
+  "SCC"
+ ],
+ "calib": "none",
+ "plab2_w": 0.0,
+ "gamma_c": -1.0,
+ "gamma_cls": [
+  "SCC"
+ ],
+ "val_map": 0.25841838121414185
+}
