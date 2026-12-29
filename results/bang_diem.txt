@@ -1,0 +1,131 @@
+==============================================================================
+ver4 - Lớp nền, nhãn mềm và chỉnh logit theo tần suất
+==============================================================================
+Tên cũ       : v5
+mAP50-95 final: 0,16221
+mAP50-95 val  : 0,2006
+Ảnh kiến trúc : kien_truc.png
+
+
+1. THAY ĐỔI SO VỚI ver3
+------------------------------------------------------------------------------
+  - ĐỔI head 8 lớp thành 9 lớp (lớp thứ 9 là nền), gọi là head v5.
+  - THÊM nhãn mềm theo IoU: y = q x lớp + (1 - q) x nền; xa quá 33 px thì là nền hoàn toàn.
+  - ĐỔI tập huấn luyện: học trên mọi nút RT-DETR phát hiện, không chỉ nút khớp nhãn.
+  - THÊM chỉnh logit theo tần suất lớp, tau = 1.
+
+2. KIẾN TRÚC
+------------------------------------------------------------------------------
+  1. RT-DETR-X + P2 định vị nhân.
+  2. Vùng cắt 224 px, UNI2-h + LoRA hạng 2, head 9 lớp.
+  3. Chỉnh logit tau = 1.
+  4. conf = det^alpha x p(lớp | tế bào) x p_tế_bào^gamma, chung cho mọi lớp.
+  5. Gộp 16 px, top-8 lớp, loại trùng 8 px.
+
+3. KẾT QUẢ (tập val: 131 ảnh, 2.682 nhân; final: điểm Kaggle)
+------------------------------------------------------------------------------
+  Bản                         Val mAP50-95  Val AP50  Val AP75  Final (Kaggle)
+  ----------------------------------------------------------------------------
+  Chưa chỉnh logit (tau = 0)  0,1928        0,2613    0,2306    0,15901
+  ver4 (tau = 1)              0,2006        0,2735    0,2391    0,16221
+
+  AP50-95 từng lớp (val, tau = 1)
+
+  Lớp               Số nhân  AP50-95
+  ----------------------------------
+  NILM                  773   0,5545
+  ENDO                  135   0,1956
+  INFL                  902   0,3253
+  ASC-US                 37   0,0193
+  LSIL                  318   0,2171
+  HSIL                  241   0,1354
+  ASC-H                  56   0,0499
+  SCC                   220   0,1076
+  Trung bình (mAP)     2682   0,2006
+
+  Confusion matrix (hàng = nhãn thật, cột = dự đoán). Trên các nút đã khớp với một nhân có nhãn, 8 lớp, lấy lớp có xác suất cao nhất, tau = 1
+
+  thật \ đoán  NILM  ENDO  INFL  ASC-US  LSIL  HSIL  ASC-H  SCC
+  -------------------------------------------------------------
+  NILM          459     0   279       0    14     1      0    2
+  ENDO            0    26    14       0    17    23      0   39
+  INFL          160     1   584       0   100    15      0   22
+  ASC-US          4     0    17       0     9     3      0    3
+  LSIL            6     1    99       1   142    31      1   27
+  HSIL            2     3    46       0    27    62      0   89
+  ASC-H           2     0    17       0     6    20      1    5
+  SCC             0     1     5       0     8     7      1  155
+
+  Precision / Recall / F1 tính từ 8 cột lớp của confusion matrix trên
+
+  Lớp                       Precision  Recall  F1 (= Dice)
+  --------------------------------------------------------
+  NILM                         0,7251  0,6079       0,6614
+  ENDO                         0,8125  0,2185       0,3444
+  INFL                         0,5504  0,6621       0,6011
+  ASC-US                       0,0000  0,0000       0,0000
+  LSIL                         0,4396  0,4610       0,4501
+  HSIL                         0,3827  0,2707       0,3171
+  ASC-H                        0,3333  0,0196       0,0370
+  SCC                          0,4532  0,8757       0,5973
+  Trung bình 8 lớp (macro)     0,4621  0,3895       0,3761
+
+  Độ chính xác (accuracy) 8 lớp: 0,5589 trên 2557 nút có nhãn
+
+  Toàn tuyến (phát hiện + phân loại; đúng khi cùng lớp và IoU >= 0,5; lấy ngưỡng điểm cho F1 cao nhất trên val)
+
+  Lớp                       Precision  Recall  F1 (= Dice)
+  --------------------------------------------------------
+  NILM                         0,5816  0,7788       0,6659
+  ENDO                         0,5909  0,0963       0,1656
+  INFL                         0,4139  0,6608       0,5090
+  ASC-US                       0,0000  0,0000       0,0000
+  LSIL                         0,3171  0,4497       0,3719
+  HSIL                         0,2474  0,1992       0,2207
+  ASC-H                        0,1250  0,0179       0,0312
+  SCC                          0,2243  0,3773       0,2814
+  Trung bình 8 lớp (macro)     0,3125  0,3225       0,2807
+  Gộp mọi nhân (micro)         0,4220  0,5541       0,4791
+
+  Dice của box: 0,9356 (độ chồng trung bình giữa box dự đoán 100x100 và box gốc, chỉ tính các cặp cách nhau <= 15 px)
+  Recall phát hiện trong 15 px: 0,9344
+  Dice của mask nhân: không đo được trên RIVA vì dữ liệu chỉ có tâm nhân, không có mask thật.
+
+4. ABLATION STUDY
+------------------------------------------------------------------------------
+  Hệ số tau (val mAP):
+
+  tau   Val mAP  Final
+  ----------------------
+  0     0,1928   0,15901
+  0,25  0,1956   -
+  0,5   0,1977   -
+  1     0,2006   0,16221
+
+  Biến thể không giữ:
+
+  Biến thể                                  Val         Final
+  ---------------------------------------------------------------
+  RandStainNA                               0,2044      0,16179
+  gamma của SCC = 0                         -           0,15883
+  Thêm SupCon                               -           0,15664
+  Học cả train + val, có TTA                -           0,15418
+  Nhãn mềm theo lớp kề Bethesda             -           0,14989
+  Chuẩn màu Reinhard                        0,2097      không nộp
+  Head phân cấp thấp / cao                  giảm 0,009  không nộp
+  Đầu ra tính đối tượng riêng thay lớp nền  tăng 0,007  không nộp
+
+5. KẾT LUẬN
+------------------------------------------------------------------------------
+  - Lớp nền là thay đổi có giá trị lâu dài nhất: final 0,1427 lên 0,15901.
+  - Lỗi còn lại: SCC hút HSIL và ENDO, ASC-US không nhận ra, NILM và INFL lẫn nhau.
+  - Giữ lại: head v5 (9 lớp), nhãn mềm. tau dùng đến ver8 rồi bỏ.
+
+6. NGUỒN SỐ LIỆU
+------------------------------------------------------------------------------
+  - results/t78_confusion/, results/t58_report/
+  - AP từng lớp: nhánh ver5: logs/t90v2.log (cột t51_v5_tau1)
+  - Toàn tuyến và Dice: đo ngày 28/12/2026 từ file dự đoán val gốc, khớp mAP val trong log
+  - logs/ và submission/ chỉ có trên máy, không kèm trong repo
+
+Ghi chú: "-" là không đo. F1 = 2TP / (2TP + FP + FN), trùng công thức Dice, nên hai độ đo này bằng nhau.
