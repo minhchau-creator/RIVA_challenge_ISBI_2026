@@ -1,0 +1,75 @@
+# ===== Python =====
+__pycache__/
+*.py[cod]
+*.so
+.ipynb_checkpoints/
+.venv/
+venv/
+env/
+
+# ===== Dữ liệu và kết quả nặng =====
+/data
+/work
+/submission
+/outputs
+/checkpoints
+/runs
+work/
+checkpoints/
+nuclei_ft
+old_cellposeSAM
+RIVA_mask
+
+# Trọng số, mảng số, file nén
+*.pt
+*.pth
+*.ckpt
+*.safetensors
+*.pkl
+*.npy
+*.npz
+*.zip
+*.tar
+*.tar.gz
+*.tgz
+
+# Bảng và ảnh kết quả: bỏ qua, trừ các file nhỏ cần giữ
+*.csv
+*.png
+!/splits/*.csv
+!/kien_truc.png
+!/results/**/*.csv
+!/results/**/*.png
+
+# ===== Log =====
+*.log
+logs/
+
+# ===== Riêng của từng máy, không đưa lên git =====
+.env
+*.env
+riva_env.sh
+kaggle.json
+.vscode/
+*.bash
+*:Zone.Identifier
+.Zone.Identifier
+
+# ===== File kéo về từ server và mã nguồn của người khác =====
+/tu_server/
+/third_party/
+
+# ===== Luận văn, bài báo, slide: KHÔNG BAO GIỜ đưa lên git =====
+/SOICT___DATN*/
+/DATN_cua_mn/
+/TONG_HOP_LUAN_VAN/
+CLAUDE.md
+THESIS_EXPERIMENTS_SUMMARY.md
+*.tex
+*.bib
+*.pdf
+*.doc
+*.docx
+*.ppt
+*.pptx
+*.xlsx

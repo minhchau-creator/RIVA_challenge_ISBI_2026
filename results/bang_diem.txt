@@ -1,0 +1,154 @@
+==============================================================================
+ver1 - Mạng đồ thị GNN trên đồ thị nhân
+==============================================================================
+Tên cũ       : v1
+mAP50-95 final: CHƯA CÓ (chờ chạy 69 ảnh final để nộp)
+mAP50-95 val  : 0,0853 (GATv2, mỗi nút 1 lớp, đúng thiết kế ver1)
+Ảnh kiến trúc : kien_truc.png
+
+
+1. THAY ĐỔI SO VỚI BẢN TRƯỚC
+------------------------------------------------------------------------------
+  - Bản đầu tiên, làm mốc xuất phát.
+  - Giả thuyết: nhãn của một nhân phụ thuộc vào nhãn các nhân lân cận, nên mỗi nhân là một nút và nối với 8 nhân gần nhất.
+
+2. KIẾN TRÚC
+------------------------------------------------------------------------------
+  1. RT-DETR-L định vị nhân trên ảnh gốc; lúc huấn luyện ghép với nhãn gốc bằng Hungarian, ngưỡng 15 px.
+  2. Chuẩn hóa màu ảnh bằng StainNet, chỉ dùng cho bước cắt vùng.
+  3. Mỗi nhân cắt 2 vùng 100 px và 300 px; UNI đóng băng, gom về lưới 7x7 token cho mỗi vùng.
+  4. Giai đoạn 1: cross-attention giữa token vùng hẹp và vùng rộng, ra xác suất 8 lớp (5 fold).
+  5. Giai đoạn 2: đồ thị k láng giềng gần nhất (k = 8), cạnh mang khoảng cách và hướng; GNN huấn luyện với focal loss.
+  6. Điểm của mỗi dòng = điểm phát hiện x xác suất lớp.
+
+3. KẾT QUẢ
+------------------------------------------------------------------------------
+  Bộ phát hiện RT-DETR-L (không xét lớp): Precision 0,681 | Recall 0,682 | AP50 0,704 | mAP50-95 0,479
+
+  Bản                                        Val mAP50-95  Val AP50  Val AP75  Final (Kaggle)
+  -------------------------------------------------------------------------------------------
+  ver1: GATv2, mỗi nút 1 lớp                 0,0853        0,1212    0,0952    chưa nộp
+  GATv2, ghi top-8 lớp như ver3 (chỉ để so)  0,1287        0,1823    0,1452    chưa nộp
+
+  AP50-95 từng lớp (val, GATv2)
+
+  Lớp               Số nhân    ver1  ghi top-8
+  --------------------------------------------
+  NILM                  773  0,3153     0,4998
+  ENDO                  135  0,0288     0,0407
+  INFL                  902  0,1711     0,2466
+  ASC-US                 37  0,0000     0,0023
+  LSIL                  318  0,0562     0,0953
+  HSIL                  241  0,0601     0,0833
+  ASC-H                  56  0,0000     0,0069
+  SCC                   220  0,0511     0,0547
+  Trung bình (mAP)     2682  0,0853     0,1287
+
+  Confusion matrix (hàng = nhãn thật, cột = dự đoán). GATv2, trung bình 5 fold; 139 nhân detector bỏ sót được thêm từ nhãn, như cách đo gốc
+
+  thật \ đoán  NILM  ENDO  INFL  ASC-US  LSIL  HSIL  ASC-H  SCC
+  -------------------------------------------------------------
+  NILM          371     5   347       1    41     6      0    2
+  ENDO            0    39    13       0    23    35      0   25
+  INFL           78    16   532       0   238    24      2   12
+  ASC-US          8     1    15       0    10     3      0    0
+  LSIL            9     5   119       7   123    25      6   24
+  HSIL            3    17    48       0    41    82     20   30
+  ASC-H           3    12     9       0    11    19      0    2
+  SCC             0    17    34       0     9    12     16  132
+
+  Precision / Recall / F1 tính từ confusion matrix trên
+
+  Lớp                       Precision  Recall  F1 (= Dice)
+  --------------------------------------------------------
+  NILM                         0,7860  0,4799       0,5960
+  ENDO                         0,3482  0,2889       0,3158
+  INFL                         0,4763  0,5898       0,5270
+  ASC-US                       0,0000  0,0000       0,0000
+  LSIL                         0,2480  0,3868       0,3022
+  HSIL                         0,3981  0,3402       0,3669
+  ASC-H                        0,0000  0,0000       0,0000
+  SCC                          0,5815  0,6000       0,5906
+  Trung bình 8 lớp (macro)     0,3548  0,3357       0,3373
+
+  Độ chính xác (accuracy) 8 lớp: 0,4769 trên 2682 nút có nhãn
+
+  Toàn tuyến (phát hiện + phân loại; đúng khi cùng lớp và IoU >= 0,5; lấy ngưỡng điểm cho F1 cao nhất trên val)
+
+  Lớp                       Precision  Recall  F1 (= Dice)
+  --------------------------------------------------------
+  NILM                         0,7500  0,4463       0,5596
+  ENDO                         0,1529  0,1778       0,1644
+  INFL                         0,3672  0,4446       0,4022
+  ASC-US                       0,0000  0,0000       0,0000
+  LSIL                         0,2065  0,2610       0,2306
+  HSIL                         0,1782  0,2241       0,1985
+  ASC-H                        0,0000  0,0000       0,0000
+  SCC                          0,1519  0,3273       0,2075
+  Trung bình 8 lớp (macro)     0,2258  0,2351       0,2203
+  Gộp mọi nhân (micro)         0,3345  0,3650       0,3491
+
+  Dice của box: 0,9337 (độ chồng trung bình giữa box dự đoán 100x100 và box gốc, chỉ tính các cặp cách nhau <= 15 px)
+  Recall phát hiện trong 15 px: 0,9176
+
+  Phân loại từng nhân bằng UNI2-h tinh chỉnh 4 khối cuối (hold-out, không phải GNN): accuracy 0,507
+
+  Lớp                       Precision  Recall  F1 (= Dice)
+  --------------------------------------------------------
+  NILM                          0,754   0,643        0,694
+  ENDO                          0,514   0,158        0,242
+  INFL                          0,603   0,459        0,521
+  ASC-US                        0,000   0,000        0,000
+  LSIL                          0,321   0,645        0,429
+  HSIL                          0,391   0,183        0,249
+  ASC-H                         0,079   0,058        0,067
+  SCC                           0,349   0,803        0,487
+  Trung bình 8 lớp (macro)      0,376   0,369        0,336
+
+  mAP của riêng bộ phân loại UNI2-h này, không có GNN: mAP50-95 0,1671 | AP50 0,2371 | AP75 0,1927 (tham số hậu xử lý đã dò trên chính val).
+  Dice của mask nhân: không đo được trên RIVA vì dữ liệu chỉ có tâm nhân, không có mask thật.
+
+4. ABLATION STUDY
+------------------------------------------------------------------------------
+  mAP val của từng loại GNN:
+
+  Cấu hình         1 lớp mỗi nút  Top-8 lớp
+  -----------------------------------------
+  Không dùng cạnh  0,0793         0,1267
+  GCN              0,0818         0,1252
+  GraphSAGE        0,0798         0,1234
+  GATv2            0,0853         0,1287
+  EdgeConv         0,0817         0,1281
+
+  So các loại GNN (chia fold theo slide), macro-F1:
+
+  Cấu hình                     OOF     Hold-out
+  ---------------------------------------------
+  Giai đoạn 1, chưa có đồ thị  0,2990  0,3380
+  Không dùng cạnh              0,2664  0,3087
+  GCN                          0,2661  0,3265
+  GraphSAGE                    0,2703  0,3169
+  GATv2                        0,2798  0,3370
+  EdgeConv                     0,2678  0,3332
+
+  Đoán nhãn một nhân bằng nhãn đa số của láng giềng:
+
+  Nguồn nhãn láng giềng                          Accuracy
+  -------------------------------------------------------
+  Nhãn thật                                      0,700
+  Nhãn dự đoán (tình huống thực khi suy luận)    0,522
+  Bộ phân loại từng nhân, không dùng láng giềng  0,577
+
+5. KẾT LUẬN
+------------------------------------------------------------------------------
+  - GNN không vượt bộ phân loại từng nhân của giai đoạn 1 (hold-out 0,3370 so với 0,3380).
+  - Nhãn láng giềng chỉ có ích khi là nhãn thật; khi dùng nhãn dự đoán thì lỗi lan truyền.
+  - Giữ lại: RT-DETR, ghép Hungarian 15 px, họ mô hình nền UNI. Bỏ: GNN.
+
+6. NGUỒN SỐ LIỆU
+------------------------------------------------------------------------------
+  - logs/s11_slidefolds.log, det_train.log, finetune.log, s16.log
+  - mAP, confusion matrix, toàn tuyến, Dice: đo ngày 28/12/2026 từ logits gốc (macro-F1 0,3373, log cũ 0,337)
+  - logs/ và submission/ chỉ có trên máy, không kèm trong repo
+
+Ghi chú: "-" là không đo. F1 = 2TP / (2TP + FP + FN), trùng công thức Dice, nên hai độ đo này bằng nhau.

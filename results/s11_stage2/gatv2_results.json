@@ -1,0 +1,43 @@
+{
+ "gnn": "gatv2",
+ "folds": {
+  "0": {
+   "macro_f1": 0.08637873754152824,
+   "recall": {
+    "NILM": 0.0,
+    "ENDO": 0.0,
+    "INFL": 1.0,
+    "ASCUS": 0.0,
+    "LSIL": 0.0,
+    "HSIL": 0.0,
+    "ASCH": 0.0,
+    "SCC": 0.0
+   }
+  },
+  "1": {
+   "macro_f1": 0.09696969696969697,
+   "recall": {
+    "NILM": 0.0,
+    "ENDO": 0.0,
+    "INFL": 1.0,
+    "ASCUS": 0.0,
+    "LSIL": 0.0,
+    "HSIL": 0.0,
+    "ASCH": 0.0,
+    "SCC": 0.0
+   }
+  }
+ },
+ "oof_macro_f1_mean": 0.0916742172556126,
+ "holdout_macro_f1": 0.0642857142857143,
+ "holdout_recall": {
+  "NILM": 0.0,
+  "ENDO": 0.0,
+  "INFL": 1.0,
+  "ASCUS": 0.0,
+  "LSIL": 0.0,
+  "HSIL": 0.0,
+  "ASCH": 0.0,
+  "SCC": 0.0
+ }
+}
